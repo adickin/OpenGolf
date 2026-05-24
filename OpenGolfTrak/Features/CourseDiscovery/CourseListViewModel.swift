@@ -46,6 +46,10 @@ final class CourseListViewModel {
     private let repository: CourseRepository
     private let locationService: LocationService
     private var locationTask: Task<Void, Never>?
+    private var lastBackgroundRefresh: Date?
+
+    /// Minimum time between silent background refreshes.
+    private static let backgroundRefreshInterval: TimeInterval = 5 * 60 // 5 minutes
 
     // MARK: - Init
 
@@ -64,6 +68,28 @@ final class CourseListViewModel {
     func refresh() {
         loadState = .idle
         startLocatingAndLoad()
+    }
+
+    /// Called when the app returns to the foreground.
+    /// Silently re-fetches nearby courses if we have a known location and
+    /// haven't refreshed in the last 5 minutes. No spinner — courses update
+    /// in place so the user sees fresh data without any loading disruption.
+    func appDidForeground() {
+        guard case .loaded = loadState,
+              let location = userLocation
+        else { return }
+
+        if let last = lastBackgroundRefresh,
+           Date().timeIntervalSince(last) < Self.backgroundRefreshInterval {
+            return
+        }
+
+        lastBackgroundRefresh = .now
+        Task {
+            if let updated = try? await repository.nearbyCourses(near: location, forceRefresh: false) {
+                courses = updated
+            }
+        }
     }
 
     // MARK: - Private

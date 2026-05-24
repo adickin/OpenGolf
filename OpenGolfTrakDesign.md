@@ -303,7 +303,7 @@ Display on map screen and in Settings:
 - [x] `CourseRepository` — single source of truth, checks cache before network
 - [x] Cache expiry logic (24h list, 30d detail)
 - [x] `CourseFeature` model for map overlays (fairways, greens, bunkers)
-- [ ] Background prefetch for nearby courses on app foreground
+- [x] Background prefetch for nearby courses on app foreground
 
 ---
 

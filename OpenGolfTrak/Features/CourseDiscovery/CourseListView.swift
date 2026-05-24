@@ -4,6 +4,7 @@ import SwiftData
 struct CourseListView: View {
 
     @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel: CourseListViewModel?
 
     var body: some View {
@@ -31,6 +32,11 @@ struct CourseListView: View {
                 let vm = CourseListViewModel(repository: repo, locationService: location)
                 viewModel = vm
                 vm.onAppear()
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                viewModel?.appDidForeground()
             }
         }
     }
