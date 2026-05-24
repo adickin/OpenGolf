@@ -1,0 +1,122 @@
+import Foundation
+import CoreLocation
+import Observation
+import SwiftData
+
+@MainActor
+@Observable
+final class CourseListViewModel {
+
+    // MARK: - State
+
+    enum LoadState {
+        case idle
+        case locating
+        case loading
+        case loaded
+        case error(String)
+    }
+
+    private(set) var loadState: LoadState = .idle
+    private(set) var courses: [GolfCourse] = []
+    private(set) var userLocation: CLLocationCoordinate2D?
+
+    var searchText: String = ""
+
+    var filteredCourses: [GolfCourse] {
+        guard !searchText.isEmpty else { return courses }
+        return courses.filter {
+            $0.name.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    var isLoading: Bool {
+        if case .loading = loadState { return true }
+        if case .locating = loadState { return true }
+        return false
+    }
+
+    var errorMessage: String? {
+        if case .error(let msg) = loadState { return msg }
+        return nil
+    }
+
+    // MARK: - Dependencies
+
+    private let repository: CourseRepository
+    private let locationService: LocationService
+    private var locationTask: Task<Void, Never>?
+
+    // MARK: - Init
+
+    init(repository: CourseRepository, locationService: LocationService) {
+        self.repository = repository
+        self.locationService = locationService
+    }
+
+    // MARK: - Actions
+
+    func onAppear() {
+        guard case .idle = loadState else { return }
+        startLocatingAndLoad()
+    }
+
+    func refresh() {
+        loadState = .idle
+        startLocatingAndLoad()
+    }
+
+    // MARK: - Private
+
+    private func startLocatingAndLoad() {
+        loadState = .locating
+        locationTask?.cancel()
+
+        locationTask = Task {
+            do {
+                try locationService.startUpdating()
+                guard let stream = locationService.locationStream else {
+                    loadState = .error("Could not start location updates.")
+                    return
+                }
+                // Take first good location fix
+                for await location in stream {
+                    guard !Task.isCancelled else { return }
+                    let coord = location.coordinate
+                    userLocation = coord
+                    locationService.stopUpdating()
+                    await loadCourses(near: coord, forceRefresh: false)
+                    return
+                }
+            } catch let error as LocationError {
+                loadState = .error(error.localizedDescription)
+            } catch {
+                loadState = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    private func loadCourses(near location: CLLocationCoordinate2D, forceRefresh: Bool) async {
+        loadState = .loading
+        do {
+            courses = try await repository.nearbyCourses(near: location, forceRefresh: forceRefresh)
+            loadState = .loaded
+        } catch let error as OverpassError {
+            loadState = .error(error.localizedDescription)
+        } catch {
+            loadState = .error(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Helpers
+
+    func distance(to course: GolfCourse) -> String? {
+        guard let userLocation else { return nil }
+        let metres = LocationService.distanceMetres(from: userLocation, to: course.center)
+        if metres < 1000 {
+            return "\(Int(metres))m"
+        } else {
+            return String(format: "%.1f km", metres / 1000)
+        }
+    }
+}

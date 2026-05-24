@@ -8,6 +8,7 @@ struct OpenGolfTrakApp: App {
         let schema = Schema([
             GolfCourse.self,
             GolfHole.self,
+            CourseFeature.self,
             Round.self,
             HoleScore.self,
         ])

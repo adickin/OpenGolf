@@ -17,8 +17,8 @@ final class CourseRepository {
 
     // MARK: - Nearby courses
 
-    /// Returns courses near the given location. Hits cache first; fetches from
-    /// Overpass only if the cache is empty or older than 24 hours.
+    /// Returns courses near the given location, sorted by distance.
+    /// Uses cache if fresh (< 24h); fetches from Overpass otherwise.
     func nearbyCourses(
         near location: CLLocationCoordinate2D,
         forceRefresh: Bool = false
@@ -26,65 +26,57 @@ final class CourseRepository {
         let cached = try cachedCourses()
 
         if !cached.isEmpty && !forceRefresh && !isCourseListStale() {
-            return cached.sorted { distanceTo($0, from: location) < distanceTo($1, from: location) }
+            return sorted(cached, from: location)
         }
 
-        // Fetch from Overpass
         let elements = try await overpass.nearbyCourses(near: location)
         let courses = try upsertCourses(from: elements)
-        return courses.sorted { distanceTo($0, from: location) < distanceTo($1, from: location) }
+        return sorted(courses, from: location)
     }
 
     // MARK: - Full course detail
 
     /// Fetches full hole and feature data for a course.
-    /// Uses cache if available and not stale; otherwise fetches from Overpass.
+    /// Stores the boundary polygon, all holes, and all map features (fairways, greens, bunkers).
     func loadCourseDetail(_ course: GolfCourse, forceRefresh: Bool = false) async throws {
         guard !course.isFullyLoaded || course.isCacheStale || forceRefresh else { return }
 
-        // Need boundary to do spatial containment query
-        guard !course.boundaryCoords.isEmpty else {
-            // Boundary not yet loaded — fetch the course way first
-            // TODO: fetch boundary in a lightweight pre-pass
-            return
-        }
-
         let elements = try await overpass.courseDetail(
             osmWayId: course.osmWayId,
-            boundary: course.boundaryCoords
+            centerLat: course.centerLat,
+            centerLon: course.centerLon
         )
-        try parseHoles(from: elements, into: course)
+
+        // The way(osmWayId) element gives us the course boundary polygon
+        if let boundaryElement = elements.first(where: { $0.id == course.osmWayId }),
+           let geometry = boundaryElement.geometry, !geometry.isEmpty {
+            course.boundaryLats = geometry.map(\.lat)
+            course.boundaryLons = geometry.map(\.lon)
+        }
+
+        // Spatially filter to this course's boundary to avoid adjacent course bleed
+        let filteredElements: [OverpassElement]
+        if !course.boundaryCoords.isEmpty {
+            filteredElements = elements.filter { isInsideCourse($0, course: course) }
+        } else {
+            filteredElements = elements
+        }
+
+        try parseHoles(from: filteredElements, into: course)
+        try parseFeatures(from: filteredElements, into: course)
+
         course.lastFetchedAt = .now
         try context.save()
     }
 
     // MARK: - Search
 
-    func searchCourses(
-        named query: String,
-        near location: CLLocationCoordinate2D
-    ) async throws -> [GolfCourse] {
+    func searchCourses(named query: String, near location: CLLocationCoordinate2D) async throws -> [GolfCourse] {
         let elements = try await overpass.searchCourses(named: query, near: location)
         return try upsertCourses(from: elements)
     }
 
-    // MARK: - Private helpers
-
-    private func cachedCourses() throws -> [GolfCourse] {
-        let descriptor = FetchDescriptor<GolfCourse>(
-            sortBy: [SortDescriptor(\.name)]
-        )
-        return try context.fetch(descriptor)
-    }
-
-    private func isCourseListStale() -> Bool {
-        // Consider the list stale if the oldest entry is > 24 hours
-        let cutoff = Calendar.current.date(byAdding: .hour, value: -24, to: .now)!
-        let descriptor = FetchDescriptor<GolfCourse>(
-            predicate: #Predicate { $0.lastFetchedAt < cutoff }
-        )
-        return (try? context.fetchCount(descriptor)).map { $0 > 0 } ?? false
-    }
+    // MARK: - Private: upsert
 
     @discardableResult
     private func upsertCourses(from elements: [OverpassElement]) throws -> [GolfCourse] {
@@ -96,39 +88,41 @@ final class CourseRepository {
                   let name = tags["name"]
             else { continue }
 
-            let center = element.center
-            let centerLat = center?.lat ?? element.geometry?.first?.lat ?? 0
-            let centerLon = center?.lon ?? element.geometry?.first?.lon ?? 0
+            let centerLat = element.center?.lat ?? element.geometry?.first?.lat ?? 0
+            let centerLon = element.center?.lon ?? element.geometry?.first?.lon ?? 0
 
-            // Check if already cached
             let id = element.id
             let existing = try context.fetch(
                 FetchDescriptor<GolfCourse>(predicate: #Predicate { $0.osmWayId == id })
             ).first
 
             if let course = existing {
-                // Update metadata in case OSM data changed
-                course.name = name
-                course.address = tags["addr:full"] ?? tags["addr:street"]
-                course.phone = tags["phone"] ?? tags["contact:phone"]
-                course.website = tags["website"] ?? tags["contact:website"]
-                course.courseOperator = tags["operator"]
-                course.centerLat = centerLat
-                course.centerLon = centerLon
-                course.lastFetchedAt = .now
+                course.name            = name
+                course.address         = tags["addr:full"] ?? tags["addr:street"]
+                course.phone           = tags["phone"] ?? tags["contact:phone"]
+                course.website         = tags["website"] ?? tags["contact:website"]
+                course.courseOperator  = tags["operator"]
+                course.centerLat       = centerLat
+                course.centerLon       = centerLon
+                // Store boundary if the query returned geometry (detail query)
+                if let geom = element.geometry, !geom.isEmpty {
+                    course.boundaryLats = geom.map(\.lat)
+                    course.boundaryLons = geom.map(\.lon)
+                }
+                course.lastFetchedAt   = .now
                 results.append(course)
             } else {
                 let course = GolfCourse(
-                    osmWayId: element.id,
-                    name: name,
-                    address: tags["addr:full"] ?? tags["addr:street"],
-                    phone: tags["phone"] ?? tags["contact:phone"],
-                    website: tags["website"] ?? tags["contact:website"],
+                    osmWayId:       element.id,
+                    name:           name,
+                    address:        tags["addr:full"] ?? tags["addr:street"],
+                    phone:          tags["phone"] ?? tags["contact:phone"],
+                    website:        tags["website"] ?? tags["contact:website"],
                     courseOperator: tags["operator"],
-                    centerLat: centerLat,
-                    centerLon: centerLon,
-                    boundaryLats: element.geometry?.map(\.lat) ?? [],
-                    boundaryLons: element.geometry?.map(\.lon) ?? []
+                    centerLat:      centerLat,
+                    centerLon:      centerLon,
+                    boundaryLats:   element.geometry?.map(\.lat) ?? [],
+                    boundaryLons:   element.geometry?.map(\.lon) ?? []
                 )
                 context.insert(course)
                 results.append(course)
@@ -139,10 +133,10 @@ final class CourseRepository {
         return results
     }
 
-    private func parseHoles(from elements: [OverpassElement], into course: GolfCourse) throws {
-        let holeElements = elements.filter { $0.tags?["golf"] == "hole" }
+    // MARK: - Private: parse holes
 
-        for element in holeElements {
+    private func parseHoles(from elements: [OverpassElement], into course: GolfCourse) throws {
+        for element in elements where element.tags?["golf"] == "hole" {
             guard let tags = element.tags,
                   let geometry = element.geometry, geometry.count >= 2,
                   let refStr = tags["ref"], let ref = Int(refStr)
@@ -150,29 +144,21 @@ final class CourseRepository {
 
             let tee   = geometry.first!
             let green = geometry.last!
-            let par   = tags["par"].flatMap(Int.init)
+            let par      = tags["par"].flatMap(Int.init)
             let handicap = tags["handicap"].flatMap(Int.init)
+            let osmId    = element.id
 
-            // Upsert
-            let osmId = element.id
             if let existing = course.holes.first(where: { $0.osmWayId == osmId }) {
                 existing.ref      = ref
                 existing.par      = par
                 existing.handicap = handicap
-                existing.teeLat   = tee.lat
-                existing.teeLon   = tee.lon
-                existing.greenLat = green.lat
-                existing.greenLon = green.lon
+                existing.teeLat   = tee.lat;  existing.teeLon   = tee.lon
+                existing.greenLat = green.lat; existing.greenLon = green.lon
             } else {
                 let hole = GolfHole(
-                    osmWayId: osmId,
-                    ref: ref,
-                    par: par,
-                    handicap: handicap,
-                    teeLat: tee.lat,
-                    teeLon: tee.lon,
-                    greenLat: green.lat,
-                    greenLon: green.lon
+                    osmWayId: osmId, ref: ref, par: par, handicap: handicap,
+                    teeLat: tee.lat, teeLon: tee.lon,
+                    greenLat: green.lat, greenLon: green.lon
                 )
                 hole.course = course
                 context.insert(hole)
@@ -181,7 +167,77 @@ final class CourseRepository {
         }
     }
 
-    private func distanceTo(_ course: GolfCourse, from location: CLLocationCoordinate2D) -> Double {
-        LocationService.distanceMetres(from: location, to: course.center)
+    // MARK: - Private: parse map features
+
+    private func parseFeatures(from elements: [OverpassElement], into course: GolfCourse) throws {
+        let renderableGolfTags: Set<String> = ["green", "fairway", "bunker", "tee",
+                                               "water_hazard", "lateral_water_hazard"]
+
+        for element in elements where element.type == "way" {
+            guard let golfTag = element.tags?["golf"],
+                  renderableGolfTags.contains(golfTag),
+                  let geometry = element.geometry, geometry.count >= 3
+            else { continue }
+
+            let osmId = element.id
+
+            if let existing = course.features.first(where: { $0.osmWayId == osmId }) {
+                existing.lats = geometry.map(\.lat)
+                existing.lons = geometry.map(\.lon)
+            } else {
+                let feature = CourseFeature(
+                    osmWayId:    osmId,
+                    featureType: CourseFeature.featureType(from: golfTag),
+                    lats:        geometry.map(\.lat),
+                    lons:        geometry.map(\.lon)
+                )
+                feature.course = course
+                context.insert(feature)
+                course.features.append(feature)
+            }
+        }
+    }
+
+    // MARK: - Private: spatial filter
+
+    /// Rough point-in-bounding-box check to exclude features from adjacent courses.
+    /// Using the course's boundary bounding box is fast and good enough for this use case.
+    private func isInsideCourse(_ element: OverpassElement, course: GolfCourse) -> Bool {
+        // Always include the course boundary element itself
+        if element.id == course.osmWayId { return true }
+
+        guard !course.boundaryLats.isEmpty else { return true }
+
+        let minLat = course.boundaryLats.min()!
+        let maxLat = course.boundaryLats.max()!
+        let minLon = course.boundaryLons.min()!
+        let maxLon = course.boundaryLons.max()!
+
+        // Use geometry centroid or first point of the element
+        let lat = element.geometry?.first?.lat ?? element.lat ?? 0
+        let lon = element.geometry?.first?.lon ?? element.lon ?? 0
+
+        return lat >= minLat && lat <= maxLat && lon >= minLon && lon <= maxLon
+    }
+
+    // MARK: - Private: cache helpers
+
+    private func cachedCourses() throws -> [GolfCourse] {
+        try context.fetch(FetchDescriptor<GolfCourse>(sortBy: [SortDescriptor(\.name)]))
+    }
+
+    private func isCourseListStale() -> Bool {
+        let cutoff = Calendar.current.date(byAdding: .hour, value: -24, to: .now)!
+        let descriptor = FetchDescriptor<GolfCourse>(
+            predicate: #Predicate { $0.lastFetchedAt < cutoff }
+        )
+        return (try? context.fetchCount(descriptor)).map { $0 > 0 } ?? false
+    }
+
+    private func sorted(_ courses: [GolfCourse], from location: CLLocationCoordinate2D) -> [GolfCourse] {
+        courses.sorted {
+            LocationService.distanceMetres(from: location, to: $0.center) <
+            LocationService.distanceMetres(from: location, to: $1.center)
+        }
     }
 }

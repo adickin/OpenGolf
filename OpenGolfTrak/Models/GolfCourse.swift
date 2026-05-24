@@ -37,6 +37,9 @@ final class GolfCourse {
     @Relationship(deleteRule: .cascade, inverse: \GolfHole.course)
     var holes: [GolfHole] = []
 
+    @Relationship(deleteRule: .cascade, inverse: \CourseFeature.course)
+    var features: [CourseFeature] = []
+
     @Relationship(deleteRule: .cascade, inverse: \Round.course)
     var rounds: [Round] = []
 

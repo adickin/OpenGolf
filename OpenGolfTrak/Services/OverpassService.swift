@@ -91,19 +91,22 @@ struct OverpassService {
     }
 
     /// Fetches full geometry for a course: boundary, holes, greens, fairways, tees, bunkers.
-    /// Use the course boundary polygon to spatially filter results to this course only,
-    /// preventing adjacent courses from bleeding in.
-    func courseDetail(osmWayId: Int64, boundary: [CLLocationCoordinate2D]) async throws -> [OverpassElement] {
-        let polyString = boundary
-            .map { "\($0.latitude) \($0.longitude)" }
-            .joined(separator: " ")
-
+    ///
+    /// Uses the course's center coordinate + a radius to find features. The radius is set
+    /// conservatively (1500m) to catch all features without pulling adjacent courses.
+    /// The `way(osmWayId)` fetch gives us the boundary polygon for the repository to store.
+    func courseDetail(
+        osmWayId: Int64,
+        centerLat: Double,
+        centerLon: Double,
+        radiusMetres: Int = 1500
+    ) async throws -> [OverpassElement] {
         let query = """
         [out:json][timeout:30];
         (
           way(\(osmWayId));
-          way["golf"](poly:"\(polyString)");
-          node["golf"](poly:"\(polyString)");
+          way["golf"](around:\(radiusMetres),\(centerLat),\(centerLon));
+          node["golf"](around:\(radiusMetres),\(centerLat),\(centerLon));
         );
         out geom tags;
         """

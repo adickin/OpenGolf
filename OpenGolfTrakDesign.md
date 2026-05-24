@@ -273,35 +273,36 @@ Display on map screen and in Settings:
 > Users can find, browse, and view courses on a map.
 
 #### 2.1 Nearby Courses Screen
-- [ ] `CourseListView` — scrollable list of nearby courses
-- [ ] Show course name, distance from user, hole count
-- [ ] Pull-to-refresh triggers new Overpass fetch
-- [ ] Search bar for name-based search
-- [ ] Loading / empty / error states
-- [ ] Filter out driving ranges and disc golf (tag check)
+- [x] `CourseListView` — scrollable list of nearby courses
+- [x] Show course name, distance from user, hole count
+- [x] Pull-to-refresh triggers new Overpass fetch
+- [x] Search bar for name-based search
+- [x] Loading / empty / error states
+- [x] Filter out driving ranges and disc golf (tag check)
 
 #### 2.2 Course Map View
-- [ ] `CourseMapView` using MapKit
-- [ ] Display satellite imagery (MapKit `.hybrid` style)
-- [ ] Overlay course boundary polygon
-- [ ] Overlay fairway polygons (green fill, low opacity)
-- [ ] Overlay green polygons (brighter green)
-- [ ] Overlay bunker polygons (sand color)
-- [ ] Overlay hole centerlines (tee → green) as dashed lines
-- [ ] Tap hole line → show hole number + par callout
-- [ ] Animate map camera to course bounds on load
+- [x] `CourseMapView` using MapKit
+- [x] Display satellite imagery (MapKit `.hybrid` style)
+- [x] Overlay course boundary polygon
+- [x] Overlay fairway polygons (green fill, low opacity)
+- [x] Overlay green polygons (brighter green)
+- [x] Overlay bunker polygons (sand color)
+- [x] Overlay hole centerlines (tee → green) as dashed lines
+- [x] Hole number + par annotation at each green
+- [x] Animate map camera to course bounds on load
 
 #### 2.3 Course Detail Screen
-- [ ] `CourseDetailView` — header + hole-by-hole list
-- [ ] Show course name, address, phone, website
-- [ ] Hole scorecard table (hole #, par, handicap)
-- [ ] "Start Round" button
-- [ ] Trigger full Overpass fetch if not cached
-- [ ] "Refresh course data" option
+- [x] `CourseDetailView` — header + hole-by-hole list
+- [x] Show course name, address, phone, website
+- [x] Hole scorecard table (hole #, par, handicap)
+- [x] "Start Round" button (wired in Phase 3)
+- [x] Trigger full Overpass fetch if not cached
+- [x] "Refresh course data" option
 
 #### 2.4 Local Cache Layer
-- [ ] `CourseRepository` — single source of truth, checks cache before network
-- [ ] Cache expiry logic
+- [x] `CourseRepository` — single source of truth, checks cache before network
+- [x] Cache expiry logic (24h list, 30d detail)
+- [x] `CourseFeature` model for map overlays (fairways, greens, bunkers)
 - [ ] Background prefetch for nearby courses on app foreground
 
 ---
