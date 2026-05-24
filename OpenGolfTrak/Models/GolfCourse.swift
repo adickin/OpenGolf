@@ -92,6 +92,15 @@ final class GolfCourse {
         holes.sorted { $0.ref < $1.ref }
     }
 
+    /// Clubhouse location, if tagged in OSM (`golf=clubhouse` node).
+    var clubhouseLat: Double?
+    var clubhouseLon: Double?
+
+    var clubhouseCoordinate: CLLocationCoordinate2D? {
+        guard let lat = clubhouseLat, let lon = clubhouseLon else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
+
     /// True if the full hole detail has been fetched (not just the lightweight list entry).
     var isFullyLoaded: Bool { !holes.isEmpty }
 

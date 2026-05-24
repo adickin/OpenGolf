@@ -16,6 +16,7 @@ struct CourseMapView: View {
     var body: some View {
         Map(position: $position) {
             courseOverlays
+            clubhouseAnnotation
             holeOverlays
         }
         .mapStyle(.hybrid(elevation: .flat))
@@ -54,6 +55,28 @@ struct CourseMapView: View {
                         Color(red: 1.0, green: 0.85, blue: 0.2).opacity(0.85),
                         style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
                     )
+            }
+        }
+    }
+
+    @MapContentBuilder
+    private var clubhouseAnnotation: some MapContent {
+        if let coord = course.clubhouseCoordinate {
+            Annotation("Clubhouse", coordinate: coord, anchor: .bottom) {
+                VStack(spacing: 2) {
+                    Image(systemName: "building.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(.brown, in: Circle())
+                        .shadow(radius: 2)
+                    Text("Clubhouse")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .background(.brown.opacity(0.8), in: Capsule())
+                }
             }
         }
     }
@@ -141,9 +164,8 @@ private extension CourseFeature.FeatureType {
         case .tee:                  return Color(red: 0.1, green: 0.5, blue: 0.1).opacity(0.40)
         case .waterHazard,
              .lateralWaterHazard:   return Color(red: 0.2, green: 0.5, blue: 0.9).opacity(0.50)
-        case .cartpath,
-             .drivingRange,
-             .unknown:              return .clear
+        case .drivingRange:         return Color(red: 0.6, green: 0.8, blue: 0.3).opacity(0.25)
+        case .cartpath, .unknown:   return .clear
         }
     }
 
@@ -155,9 +177,8 @@ private extension CourseFeature.FeatureType {
         case .tee:                  return Color(red: 0.0, green: 0.4, blue: 0.0).opacity(0.7)
         case .waterHazard,
              .lateralWaterHazard:   return Color(red: 0.1, green: 0.3, blue: 0.8).opacity(0.8)
-        case .cartpath,
-             .drivingRange,
-             .unknown:              return .clear
+        case .drivingRange:         return Color(red: 0.4, green: 0.7, blue: 0.1).opacity(0.5)
+        case .cartpath, .unknown:   return .clear
         }
     }
 }

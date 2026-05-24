@@ -188,9 +188,25 @@ final class CourseRepository {
 
     private func parseFeatures(from elements: [OverpassElement], into course: GolfCourse) throws {
         let polygonTags: Set<String> = ["green", "fairway", "bunker", "tee",
-                                         "water_hazard", "lateral_water_hazard"]
+                                         "water_hazard", "lateral_water_hazard",
+                                         "driving_range"]
         let polylineTags: Set<String> = ["cartpath"]
         let renderableGolfTags = polygonTags.union(polylineTags)
+
+        // Parse clubhouse — may be a node (point) or a way (building polygon)
+        if let clubhouseNode = elements.first(where: {
+            $0.type == "node" && $0.tags?["golf"] == "clubhouse"
+        }), let lat = clubhouseNode.lat, let lon = clubhouseNode.lon {
+            // Simple node — use coordinates directly
+            course.clubhouseLat = lat
+            course.clubhouseLon = lon
+        } else if let clubhouseWay = elements.first(where: {
+            $0.type == "way" && $0.tags?["golf"] == "clubhouse"
+        }), let geometry = clubhouseWay.geometry, !geometry.isEmpty {
+            // Building polygon — use centroid
+            course.clubhouseLat = geometry.map(\.lat).reduce(0, +) / Double(geometry.count)
+            course.clubhouseLon = geometry.map(\.lon).reduce(0, +) / Double(geometry.count)
+        }
 
         for element in elements where element.type == "way" {
             guard let golfTag = element.tags?["golf"],
