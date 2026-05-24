@@ -103,10 +103,11 @@ final class CourseRepository {
         var results: [GolfCourse] = []
 
         for element in elements {
-            guard element.type == "way" || element.type == "relation",
-                  let tags = element.tags,
-                  let name = tags["name"]
+            guard element.type == "way" || element.type == "relation"
             else { continue }
+
+            let tags = element.tags ?? [:]
+            let name = tags["name"] ?? "Unnamed Golf Course"
 
             let centerLat = element.center?.lat ?? element.geometry?.first?.lat ?? 0
             let centerLon = element.center?.lon ?? element.geometry?.first?.lon ?? 0
@@ -117,7 +118,8 @@ final class CourseRepository {
             ).first
 
             if let course = existing {
-                course.name            = name
+                // Only overwrite name if OSM now has one (don't replace a real name with the fallback)
+                if let realName = tags["name"] { course.name = realName }
                 course.osmType         = element.type
                 course.address         = tags["addr:full"] ?? tags["addr:street"]
                 course.phone           = tags["phone"] ?? tags["contact:phone"]
