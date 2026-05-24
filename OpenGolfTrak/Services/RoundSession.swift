@@ -71,6 +71,17 @@ final class RoundSession {
         stopLocationUpdates()
     }
 
+    /// Resets the session back to idle so a new round can be started.
+    /// Call this after the active round UI has been dismissed.
+    func reset() {
+        status = .idle
+        round = nil
+        currentHole = nil
+        currentLocation = nil
+        distanceToGreenMetres = nil
+        nearGreen = false
+    }
+
     // MARK: - Hole navigation
 
     func advanceToNextHole() {

@@ -5,8 +5,11 @@ struct CourseDetailView: View {
     let course: GolfCourse
 
     @Environment(\.modelContext) private var context
+    @Environment(RoundSession.self) private var roundSession
+    @Environment(PhoneSessionManager.self) private var phoneSession
     @State private var isLoadingDetail = false
     @State private var loadError: String?
+    @State private var startRoundError: String?
 
     var body: some View {
         ScrollView {
@@ -186,7 +189,7 @@ struct CourseDetailView: View {
 
     private var startRoundButton: some View {
         Button {
-            // Phase 3 — navigate to ActiveRoundView
+            startRound()
         } label: {
             Label("Start Round", systemImage: "figure.golf")
                 .frame(maxWidth: .infinity)
@@ -195,7 +198,45 @@ struct CourseDetailView: View {
         .controlSize(.large)
         .padding()
         .background(.regularMaterial)
-        .disabled(course.sortedHoles.isEmpty)
+        .disabled(course.sortedHoles.isEmpty || roundSession.status == .active)
+        .alert("Couldn't Start Round", isPresented: Binding(
+            get: { startRoundError != nil },
+            set: { if !$0 { startRoundError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(startRoundError ?? "")
+        }
+    }
+
+    private func startRound() {
+        let round = Round(course: course)
+        context.insert(round)
+        try? context.save()
+
+        do {
+            try roundSession.startRound(round: round)
+        } catch {
+            context.delete(round)
+            startRoundError = error.localizedDescription
+            return
+        }
+
+        // Push course + hole data to Watch
+        let payload = RoundPayload(
+            roundId: round.id,
+            courseName: course.name,
+            holes: course.sortedHoles.map {
+                HolePayload(
+                    ref:       $0.ref,
+                    par:       $0.par,
+                    handicap:  $0.handicap,
+                    greenLat:  $0.greenLat,
+                    greenLon:  $0.greenLon
+                )
+            }
+        )
+        phoneSession.sendRoundToWatch(payload)
     }
 
     // MARK: - Data loading

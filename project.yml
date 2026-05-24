@@ -46,6 +46,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: OpenGolfTrak
+      - path: Shared
     info:
       path: OpenGolfTrak/Info.plist
       properties:
@@ -70,6 +71,7 @@ targets:
     deploymentTarget: "10.0"
     sources:
       - path: OpenGolfTrakWatch
+      - path: Shared
     info:
       path: OpenGolfTrakWatch/Info.plist
       properties:

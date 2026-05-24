@@ -69,20 +69,5 @@ extension WatchSessionManager: WCSessionDelegate {
     }
 }
 
-// MARK: - Round payload (sent iPhone → Watch at round start)
-
-/// Lightweight, Codable representation of the course data needed by the Watch.
-/// Sent once at round start via WatchConnectivity; held in memory for the round.
-struct RoundPayload: Codable {
-    let roundId: UUID
-    let courseName: String
-    let holes: [HolePayload]
-}
-
-struct HolePayload: Codable {
-    let ref: Int
-    let par: Int?
-    let handicap: Int?
-    let greenLat: Double
-    let greenLon: Double
-}
+// RoundPayload and HolePayload are defined in Shared/RoundPayload.swift
+// and compiled into both targets via project.yml.

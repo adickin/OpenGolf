@@ -144,7 +144,7 @@ struct CourseMapView: View {
 
     // MARK: - Camera
 
-    private static func cameraPosition(for course: GolfCourse) -> MapCameraPosition {
+    static func cameraPosition(for course: GolfCourse) -> MapCameraPosition {
         guard !course.boundaryCoords.isEmpty else {
             return .camera(MapCamera(
                 centerCoordinate: course.center,
