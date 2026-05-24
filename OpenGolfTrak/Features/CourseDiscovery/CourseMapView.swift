@@ -35,13 +35,25 @@ struct CourseMapView: View {
                 .stroke(.white.opacity(0.6), lineWidth: 2)
         }
 
-        // Features — fairways, greens, bunkers
-        ForEach(course.features) { feature in
+        // Polygon features — fairways, greens, bunkers, tees, hazards
+        ForEach(course.features.filter { !$0.featureType.isPolyline }) { feature in
             let coords = feature.coordinates
             if coords.count >= 3 {
                 MapPolygon(coordinates: coords)
                     .foregroundStyle(feature.featureType.fillColor)
                     .stroke(feature.featureType.strokeColor, lineWidth: 1)
+            }
+        }
+
+        // Polyline features — cart paths (gold/yellow, easy to distinguish from fairways)
+        ForEach(course.features.filter { $0.featureType.isPolyline }) { feature in
+            let coords = feature.coordinates
+            if coords.count >= 2 {
+                MapPolyline(coordinates: coords)
+                    .stroke(
+                        Color(red: 1.0, green: 0.85, blue: 0.2).opacity(0.85),
+                        style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                    )
             }
         }
     }
@@ -129,7 +141,9 @@ private extension CourseFeature.FeatureType {
         case .tee:                  return Color(red: 0.1, green: 0.5, blue: 0.1).opacity(0.40)
         case .waterHazard,
              .lateralWaterHazard:   return Color(red: 0.2, green: 0.5, blue: 0.9).opacity(0.50)
-        case .drivingRange, .unknown: return .clear
+        case .cartpath,
+             .drivingRange,
+             .unknown:              return .clear
         }
     }
 
@@ -141,7 +155,9 @@ private extension CourseFeature.FeatureType {
         case .tee:                  return Color(red: 0.0, green: 0.4, blue: 0.0).opacity(0.7)
         case .waterHazard,
              .lateralWaterHazard:   return Color(red: 0.1, green: 0.3, blue: 0.8).opacity(0.8)
-        case .drivingRange, .unknown: return .clear
+        case .cartpath,
+             .drivingRange,
+             .unknown:              return .clear
         }
     }
 }

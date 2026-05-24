@@ -187,14 +187,20 @@ final class CourseRepository {
     // MARK: - Private: parse map features
 
     private func parseFeatures(from elements: [OverpassElement], into course: GolfCourse) throws {
-        let renderableGolfTags: Set<String> = ["green", "fairway", "bunker", "tee",
-                                               "water_hazard", "lateral_water_hazard"]
+        let polygonTags: Set<String> = ["green", "fairway", "bunker", "tee",
+                                         "water_hazard", "lateral_water_hazard"]
+        let polylineTags: Set<String> = ["cartpath"]
+        let renderableGolfTags = polygonTags.union(polylineTags)
 
         for element in elements where element.type == "way" {
             guard let golfTag = element.tags?["golf"],
                   renderableGolfTags.contains(golfTag),
-                  let geometry = element.geometry, geometry.count >= 3
+                  let geometry = element.geometry
             else { continue }
+
+            // Polygons need ≥3 nodes to be renderable; polylines just need ≥2
+            let minNodes = polylineTags.contains(golfTag) ? 2 : 3
+            guard geometry.count >= minNodes else { continue }
 
             let osmId = element.id
 

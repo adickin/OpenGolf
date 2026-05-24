@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 import CoreLocation
 
-/// A geographic feature on a golf course — fairway, green, bunker, etc.
+/// A geographic feature on a golf course — fairway, green, bunker, cart path, etc.
 /// Sourced from OSM `golf=*` tagged ways. Used exclusively for map rendering.
 @Model
 final class CourseFeature {
@@ -12,6 +12,7 @@ final class CourseFeature {
         case fairway
         case bunker
         case tee
+        case cartpath           // golf=cartpath — rendered as a polyline, not a polygon
         case waterHazard        // golf=water_hazard
         case lateralWaterHazard // golf=lateral_water_hazard
         case drivingRange
@@ -21,7 +22,7 @@ final class CourseFeature {
     var osmWayId: Int64
     var featureType: FeatureType
 
-    /// Polygon coordinates — parallel arrays (SwiftData can't store CLLocationCoordinate2D).
+    /// Parallel coordinate arrays (SwiftData can't store CLLocationCoordinate2D directly).
     var lats: [Double]
     var lons: [Double]
 
@@ -44,10 +45,16 @@ final class CourseFeature {
         case "fairway":                 return .fairway
         case "bunker":                  return .bunker
         case "tee":                     return .tee
+        case "cartpath":                return .cartpath
         case "water_hazard":            return .waterHazard
         case "lateral_water_hazard":    return .lateralWaterHazard
         case "driving_range":           return .drivingRange
         default:                        return .unknown
         }
     }
+}
+
+extension CourseFeature.FeatureType {
+    /// Cart paths are open polylines; all other features are closed polygons.
+    var isPolyline: Bool { self == .cartpath }
 }
