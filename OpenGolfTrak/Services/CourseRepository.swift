@@ -160,17 +160,22 @@ final class CourseRepository {
             let handicap = tags["handicap"].flatMap(Int.init)
             let osmId    = element.id
 
+            let wayLats = geometry.map(\.lat)
+            let wayLons = geometry.map(\.lon)
+
             if let existing = course.holes.first(where: { $0.osmWayId == osmId }) {
                 existing.ref      = ref
                 existing.par      = par
                 existing.handicap = handicap
-                existing.teeLat   = tee.lat;  existing.teeLon   = tee.lon
-                existing.greenLat = green.lat; existing.greenLon = green.lon
+                existing.teeLat   = tee.lat;   existing.teeLon   = tee.lon
+                existing.greenLat = green.lat;  existing.greenLon = green.lon
+                existing.wayLats  = wayLats;    existing.wayLons  = wayLons
             } else {
                 let hole = GolfHole(
                     osmWayId: osmId, ref: ref, par: par, handicap: handicap,
                     teeLat: tee.lat, teeLon: tee.lon,
-                    greenLat: green.lat, greenLon: green.lon
+                    greenLat: green.lat, greenLon: green.lon,
+                    wayLats: wayLats, wayLons: wayLons
                 )
                 hole.course = course
                 context.insert(hole)

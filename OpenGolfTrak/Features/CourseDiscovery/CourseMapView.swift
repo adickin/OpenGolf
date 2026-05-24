@@ -49,8 +49,8 @@ struct CourseMapView: View {
     @MapContentBuilder
     private var holeOverlays: some MapContent {
         ForEach(course.sortedHoles) { hole in
-            // Dashed centerline tee → green
-            MapPolyline(coordinates: [hole.teeCoordinate, hole.greenCoordinate])
+            // Full hole centerline following the OSM way geometry (doglegs included)
+            MapPolyline(coordinates: hole.wayCoordinates)
                 .stroke(.white.opacity(0.9),
                         style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
 

@@ -35,6 +35,11 @@ final class GolfHole {
     var greenLat: Double
     var greenLon: Double
 
+    /// Full hole centerline — all nodes of the OSM way, from tee to green.
+    /// Used to draw the hole path on the map (includes doglegs and curves).
+    var wayLats: [Double]
+    var wayLons: [Double]
+
     // MARK: - Relationship
 
     var course: GolfCourse?
@@ -49,7 +54,9 @@ final class GolfHole {
         teeLat: Double,
         teeLon: Double,
         greenLat: Double,
-        greenLon: Double
+        greenLon: Double,
+        wayLats: [Double] = [],
+        wayLons: [Double] = []
     ) {
         self.osmWayId = osmWayId
         self.ref = ref
@@ -59,6 +66,8 @@ final class GolfHole {
         self.teeLon = teeLon
         self.greenLat = greenLat
         self.greenLon = greenLon
+        self.wayLats = wayLats
+        self.wayLons = wayLons
     }
 
     // MARK: - Computed
@@ -69,6 +78,15 @@ final class GolfHole {
 
     var greenCoordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: greenLat, longitude: greenLon)
+    }
+
+    /// All nodes of the hole way — used to draw the accurate hole path on the map.
+    /// Falls back to a straight tee→green line if intermediate nodes weren't stored.
+    var wayCoordinates: [CLLocationCoordinate2D] {
+        if wayLats.count >= 2 {
+            return zip(wayLats, wayLons).map { CLLocationCoordinate2D(latitude: $0, longitude: $1) }
+        }
+        return [teeCoordinate, greenCoordinate]
     }
 
     /// Distance in metres from a given location to the green center.
