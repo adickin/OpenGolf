@@ -33,6 +33,22 @@ struct OverpassElement: Decodable {
     let lon: Double?            // node only
     let geometry: [OverpassGeometryNode]?   // way with out geom
     let center: OverpassCenter?             // way with out center
+    let members: [OverpassMember]?          // relation only
+    let bounds: OverpassBounds?             // relation with out geom
+}
+
+struct OverpassMember: Decodable {
+    let type: String
+    let ref: Int64
+    let role: String
+    let geometry: [OverpassGeometryNode]?
+}
+
+struct OverpassBounds: Decodable {
+    let minlat: Double
+    let minlon: Double
+    let maxlat: Double
+    let maxlon: Double
 }
 
 struct OverpassGeometryNode: Decodable {
@@ -92,9 +108,9 @@ struct OverpassService {
 
     /// Fetches full geometry for a course: boundary, holes, greens, fairways, tees, bunkers.
     ///
-    /// Uses the course's center coordinate + a radius to find features. The radius is set
-    /// conservatively (1500m) to catch all features without pulling adjacent courses.
-    /// The `way(osmWayId)` fetch gives us the boundary polygon for the repository to store.
+    /// Queries both `way(id)` and `relation(id)` so that the correct boundary element is
+    /// returned regardless of whether the course is stored as a way or a multipolygon relation.
+    /// All golf-tagged ways/nodes within `radiusMetres` of the center are also fetched.
     func courseDetail(
         osmWayId: Int64,
         centerLat: Double,
@@ -105,6 +121,7 @@ struct OverpassService {
         [out:json][timeout:30];
         (
           way(\(osmWayId));
+          relation(\(osmWayId));
           way["golf"](around:\(radiusMetres),\(centerLat),\(centerLon));
           node["golf"](around:\(radiusMetres),\(centerLat),\(centerLon));
         );

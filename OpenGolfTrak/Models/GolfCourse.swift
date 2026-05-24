@@ -10,8 +10,12 @@ final class GolfCourse {
 
     // MARK: - Identity
 
-    /// The OSM `way` ID — stable identifier, used as the cache key.
+    /// The OSM element ID — stable identifier, used as the cache key.
+    /// May refer to a `way` or a `relation` — check `osmType`.
     var osmWayId: Int64
+
+    /// OSM element type: `"way"` or `"relation"`.
+    var osmType: String
 
     // MARK: - Metadata
 
@@ -51,6 +55,7 @@ final class GolfCourse {
 
     init(
         osmWayId: Int64,
+        osmType: String = "way",
         name: String,
         address: String? = nil,
         phone: String? = nil,
@@ -63,6 +68,7 @@ final class GolfCourse {
         lastFetchedAt: Date = .now
     ) {
         self.osmWayId = osmWayId
+        self.osmType = osmType
         self.name = name
         self.address = address
         self.phone = phone

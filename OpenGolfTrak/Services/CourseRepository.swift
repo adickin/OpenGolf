@@ -59,9 +59,17 @@ final class CourseRepository {
             centerLon: course.centerLon
         )
 
-        // The way(osmWayId) element gives us the course boundary polygon
-        if let boundaryElement = elements.first(where: { $0.id == course.osmWayId }),
-           let geometry = boundaryElement.geometry, !geometry.isEmpty {
+        // Extract course boundary polygon.
+        // For a way: geometry is returned directly on the element.
+        // For a relation (multipolygon): geometry lives on the outer member ways.
+        if course.osmType == "relation",
+           let relationElement = elements.first(where: { $0.type == "relation" && $0.id == course.osmWayId }),
+           let outerMember = relationElement.members?.first(where: { $0.role == "outer" }),
+           let geometry = outerMember.geometry, !geometry.isEmpty {
+            course.boundaryLats = geometry.map(\.lat)
+            course.boundaryLons = geometry.map(\.lon)
+        } else if let boundaryElement = elements.first(where: { $0.type == "way" && $0.id == course.osmWayId }),
+                  let geometry = boundaryElement.geometry, !geometry.isEmpty {
             course.boundaryLats = geometry.map(\.lat)
             course.boundaryLons = geometry.map(\.lon)
         }
@@ -110,6 +118,7 @@ final class CourseRepository {
 
             if let course = existing {
                 course.name            = name
+                course.osmType         = element.type
                 course.address         = tags["addr:full"] ?? tags["addr:street"]
                 course.phone           = tags["phone"] ?? tags["contact:phone"]
                 course.website         = tags["website"] ?? tags["contact:website"]
@@ -126,6 +135,7 @@ final class CourseRepository {
             } else {
                 let course = GolfCourse(
                     osmWayId:       element.id,
+                    osmType:        element.type,
                     name:           name,
                     address:        tags["addr:full"] ?? tags["addr:street"],
                     phone:          tags["phone"] ?? tags["contact:phone"],
@@ -148,31 +158,67 @@ final class CourseRepository {
     // MARK: - Private: parse holes
 
     private func parseHoles(from elements: [OverpassElement], into course: GolfCourse) throws {
+        // Build a candidate map keyed by hole ref, keeping the most complete entry.
+        // "Most complete" = has handicap > has par > most geometry nodes.
+        // This deduplicates holes when two overlapping courses share the same ref numbers.
+        struct HoleCandidate {
+            let element: OverpassElement
+            let ref: Int
+            let par: Int?
+            let handicap: Int?
+            let geometry: [OverpassGeometryNode]
+        }
+
+        var best: [Int: HoleCandidate] = [:]
+
         for element in elements where element.tags?["golf"] == "hole" {
             guard let tags = element.tags,
                   let geometry = element.geometry, geometry.count >= 2,
                   let refStr = tags["ref"], let ref = Int(refStr)
             else { continue }
 
-            let tee   = geometry.first!
-            let green = geometry.last!
             let par      = tags["par"].flatMap(Int.init)
             let handicap = tags["handicap"].flatMap(Int.init)
-            let osmId    = element.id
+            let candidate = HoleCandidate(element: element, ref: ref,
+                                          par: par, handicap: handicap, geometry: geometry)
 
-            let wayLats = geometry.map(\.lat)
-            let wayLons = geometry.map(\.lon)
+            if let existing = best[ref] {
+                // Prefer: handicap present > par present > more geometry nodes
+                let existingScore = (existing.handicap != nil ? 2 : 0) + (existing.par != nil ? 1 : 0)
+                let newScore      = (handicap         != nil ? 2 : 0) + (par         != nil ? 1 : 0)
+                if newScore > existingScore ||
+                   (newScore == existingScore && geometry.count > existing.geometry.count) {
+                    best[ref] = candidate
+                }
+            } else {
+                best[ref] = candidate
+            }
+        }
+
+        // Upsert deduplicated holes into the course
+        for candidate in best.values {
+            let tee   = candidate.geometry.first!
+            let green = candidate.geometry.last!
+            let wayLats = candidate.geometry.map(\.lat)
+            let wayLons = candidate.geometry.map(\.lon)
+            let osmId   = candidate.element.id
 
             if let existing = course.holes.first(where: { $0.osmWayId == osmId }) {
-                existing.ref      = ref
-                existing.par      = par
-                existing.handicap = handicap
-                existing.teeLat   = tee.lat;   existing.teeLon   = tee.lon
+                existing.ref      = candidate.ref
+                existing.par      = candidate.par
+                existing.handicap = candidate.handicap
+                existing.teeLat   = tee.lat;    existing.teeLon   = tee.lon
                 existing.greenLat = green.lat;  existing.greenLon = green.lon
                 existing.wayLats  = wayLats;    existing.wayLons  = wayLons
             } else {
+                // Remove any existing hole with this ref (from a previous fetch that stored the wrong one)
+                if let stale = course.holes.first(where: { $0.ref == candidate.ref && $0.osmWayId != osmId }) {
+                    context.delete(stale)
+                    course.holes.removeAll { $0.ref == candidate.ref && $0.osmWayId != osmId }
+                }
                 let hole = GolfHole(
-                    osmWayId: osmId, ref: ref, par: par, handicap: handicap,
+                    osmWayId: osmId, ref: candidate.ref,
+                    par: candidate.par, handicap: candidate.handicap,
                     teeLat: tee.lat, teeLon: tee.lon,
                     greenLat: green.lat, greenLon: green.lon,
                     wayLats: wayLats, wayLons: wayLons

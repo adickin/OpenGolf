@@ -46,6 +46,25 @@ struct CourseMapView: View {
             }
         }
 
+        // Driving range labels — annotation at centroid of each driving range polygon
+        ForEach(course.features.filter { $0.featureType == .drivingRange }) { feature in
+            let coords = feature.coordinates
+            if !coords.isEmpty {
+                let centroid = CLLocationCoordinate2D(
+                    latitude:  coords.map(\.latitude).reduce(0, +)  / Double(coords.count),
+                    longitude: coords.map(\.longitude).reduce(0, +) / Double(coords.count)
+                )
+                Annotation("", coordinate: centroid, anchor: .center) {
+                    Text("Driving Range")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(Color(red: 0.1, green: 0.4, blue: 0.8).opacity(0.85), in: Capsule())
+                }
+            }
+        }
+
         // Polyline features — cart paths (gold/yellow, easy to distinguish from fairways)
         ForEach(course.features.filter { $0.featureType.isPolyline }) { feature in
             let coords = feature.coordinates
@@ -62,7 +81,7 @@ struct CourseMapView: View {
     @MapContentBuilder
     private var clubhouseAnnotation: some MapContent {
         if let coord = course.clubhouseCoordinate {
-            Annotation("Clubhouse", coordinate: coord, anchor: .bottom) {
+            Annotation("", coordinate: coord, anchor: .bottom) {
                 VStack(spacing: 2) {
                     Image(systemName: "building.fill")
                         .font(.system(size: 14, weight: .semibold))
@@ -91,7 +110,7 @@ struct CourseMapView: View {
 
             // Hole number annotation at the tee box
             Annotation(
-                "H\(hole.ref)",
+                "",
                 coordinate: hole.teeCoordinate,
                 anchor: .center
             ) {
@@ -164,7 +183,7 @@ private extension CourseFeature.FeatureType {
         case .tee:                  return Color(red: 0.1, green: 0.5, blue: 0.1).opacity(0.40)
         case .waterHazard,
              .lateralWaterHazard:   return Color(red: 0.2, green: 0.5, blue: 0.9).opacity(0.50)
-        case .drivingRange:         return Color(red: 0.6, green: 0.8, blue: 0.3).opacity(0.25)
+        case .drivingRange:         return Color(red: 0.1, green: 0.4, blue: 0.8).opacity(0.25)
         case .cartpath, .unknown:   return .clear
         }
     }
@@ -177,7 +196,7 @@ private extension CourseFeature.FeatureType {
         case .tee:                  return Color(red: 0.0, green: 0.4, blue: 0.0).opacity(0.7)
         case .waterHazard,
              .lateralWaterHazard:   return Color(red: 0.1, green: 0.3, blue: 0.8).opacity(0.8)
-        case .drivingRange:         return Color(red: 0.4, green: 0.7, blue: 0.1).opacity(0.5)
+        case .drivingRange:         return Color(red: 0.1, green: 0.4, blue: 0.8).opacity(0.6)
         case .cartpath, .unknown:   return .clear
         }
     }
