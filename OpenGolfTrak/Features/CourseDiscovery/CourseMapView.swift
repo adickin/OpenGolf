@@ -54,10 +54,10 @@ struct CourseMapView: View {
                 .stroke(.white.opacity(0.9),
                         style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
 
-            // Hole number annotation at the green
+            // Hole number annotation at the tee box
             Annotation(
                 "H\(hole.ref)",
-                coordinate: hole.greenCoordinate,
+                coordinate: hole.teeCoordinate,
                 anchor: .center
             ) {
                 holeLabel(hole: hole)
