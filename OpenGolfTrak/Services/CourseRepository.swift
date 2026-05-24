@@ -18,20 +18,32 @@ final class CourseRepository {
     // MARK: - Nearby courses
 
     /// Returns courses near the given location, sorted by distance.
-    /// Uses cache if fresh (< 24h); fetches from Overpass otherwise.
+    /// Uses cache only if fresh AND the cached courses are actually near this location.
+    /// If the cache contains courses from a different area (e.g. simulator default location),
+    /// they are ignored and a fresh Overpass fetch is made.
     func nearbyCourses(
         near location: CLLocationCoordinate2D,
+        radiusMetres: Double = 75_000,
         forceRefresh: Bool = false
     ) async throws -> [GolfCourse] {
-        let cached = try cachedCourses()
-
-        if !cached.isEmpty && !forceRefresh && !isCourseListStale() {
-            return sorted(cached, from: location)
+        let nearby: (GolfCourse) -> Bool = {
+            LocationService.distanceMetres(from: location, to: $0.center) <= radiusMetres
         }
 
-        let elements = try await overpass.nearbyCourses(near: location)
+        if !forceRefresh {
+            let local = try cachedCourses().filter(nearby)
+            if !local.isEmpty && !isCourseListStale() {
+                return sorted(local, from: location)
+            }
+        }
+
+        // Cache miss, stale, force-refresh, or wrong area — fetch from Overpass
+        let elements = try await overpass.nearbyCourses(
+            near: location,
+            radiusMetres: Int(radiusMetres)
+        )
         let courses = try upsertCourses(from: elements)
-        return sorted(courses, from: location)
+        return sorted(courses.filter(nearby), from: location)
     }
 
     // MARK: - Full course detail
