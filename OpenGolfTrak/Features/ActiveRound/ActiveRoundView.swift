@@ -9,6 +9,7 @@ struct ActiveRoundView: View {
 
     @State private var showScoreEntry = false
     @State private var showFinishConfirmation = false
+    @State private var showScorecard = false
     @State private var useYards = true
 
     var body: some View {
@@ -32,6 +33,13 @@ struct ActiveRoundView: View {
             .navigationTitle(session.round?.course?.name ?? "Round")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showScorecard = true
+                    } label: {
+                        Label("Scorecard", systemImage: "list.number")
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Finish") { showFinishConfirmation = true }
                         .foregroundStyle(.red)
@@ -53,6 +61,27 @@ struct ActiveRoundView: View {
             if let hole = session.currentHole, let round = session.round {
                 HoleScoreEntryView(hole: hole, round: round)
                     .presentationDetents([.medium])
+            }
+        }
+        .sheet(isPresented: $showScorecard) {
+            if let round = session.round {
+                NavigationStack {
+                    ScorecardView(
+                        round: round,
+                        currentHole: session.currentHole
+                    ) { selectedHole in
+                        session.selectHole(selectedHole)
+                        showScorecard = false
+                    }
+                    .navigationTitle("Scorecard")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showScorecard = false }
+                        }
+                    }
+                }
+                .presentationDetents([.large])
             }
         }
         .onAppear {
