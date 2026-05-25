@@ -76,6 +76,7 @@ targets:
       path: OpenGolfTrakWatch/Info.plist
       properties:
         WKApplication: true
+        WKCompanionAppBundleIdentifier: com.opengolftrak.app
         NSLocationWhenInUseUsageDescription: "OpenGolfTrak uses your location to calculate distance to the green."
     settings:
       base:
