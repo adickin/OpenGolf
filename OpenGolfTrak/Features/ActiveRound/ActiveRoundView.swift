@@ -13,56 +13,33 @@ struct ActiveRoundView: View {
     @State private var useYards = true
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                holeHeader
-                    .padding(.horizontal)
+        ZStack(alignment: .bottom) {
+            // ── Full-screen map ──────────────────────────────────────
+            ActiveRoundMapView(session: session)
+                .ignoresSafeArea()
+
+            // ── Top bar ──────────────────────────────────────────────
+            VStack {
+                topBar
+                    .padding(.horizontal, 12)
                     .padding(.top, 8)
-
-                distanceDisplay
-
-                holeNavigation
-
-                ActiveRoundMapView(session: session)
-                    .frame(height: 220)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal)
-
-                Spacer(minLength: 0)
+                Spacer()
             }
-            .navigationTitle(session.round?.course?.name ?? "Round")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        showScorecard = true
-                    } label: {
-                        Label("Scorecard", systemImage: "list.number")
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Finish") { showFinishConfirmation = true }
-                        .foregroundStyle(.red)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                enterScoreButton
-            }
+
+            // ── Bottom card ──────────────────────────────────────────
+            bottomCard
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
         }
-        .confirmationDialog("Finish Round?",
-                            isPresented: $showFinishConfirmation,
-                            titleVisibility: .visible) {
-            Button("Finish Round", role: .destructive) { finishRound() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Your scorecard will be saved to history.")
-        }
+        .ignoresSafeArea(edges: .top)
+        // Score entry sheet
         .sheet(isPresented: $showScoreEntry) {
             if let hole = session.currentHole, let round = session.round {
                 HoleScoreEntryView(hole: hole, round: round)
                     .presentationDetents([.medium])
             }
         }
+        // Scorecard sheet
         .sheet(isPresented: $showScorecard) {
             if let round = session.round {
                 NavigationStack {
@@ -84,8 +61,18 @@ struct ActiveRoundView: View {
                 .presentationDetents([.large])
             }
         }
+        // Finish confirmation
+        .confirmationDialog(
+            "Finish Round?",
+            isPresented: $showFinishConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Finish Round", role: .destructive) { finishRound() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your scorecard will be saved to history.")
+        }
         .onAppear {
-            // Wire Watch score updates → SwiftData
             phoneSession.onScoreReceived = { [weak session] holeRef, strokes, putts in
                 guard let session else { return }
                 Task { @MainActor in
@@ -98,105 +85,184 @@ struct ActiveRoundView: View {
         }
     }
 
-    // MARK: - Sub-views
+    // MARK: - Top bar
 
-    private var holeHeader: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Hole \(session.currentHole?.ref ?? 1)")
-                    .font(.title2.bold())
-                if let par = session.currentHole?.par {
-                    Text("Par \(par)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            // Scorecard button
+            Button {
+                showScorecard = true
+            } label: {
+                Image(systemName: "list.number")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 36, height: 36)
+                    .background(.ultraThinMaterial, in: Circle())
             }
+            .tint(.primary)
+
             Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
-                if let handicap = session.currentHole?.handicap {
-                    Text("HCP \(handicap)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+
+            // Hole info pill
+            VStack(spacing: 1) {
+                HStack(spacing: 6) {
+                    Text("Hole \(session.currentHole?.ref ?? 1)")
+                        .font(.headline)
+                    if let par = session.currentHole?.par {
+                        Text("·")
+                            .foregroundStyle(.secondary)
+                        Text("Par \(par)")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    if let hcp = session.currentHole?.handicap {
+                        Text("·")
+                            .foregroundStyle(.secondary)
+                        Text("HCP \(hcp)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
                 }
+
+                // Show saved score if entered
                 if let round = session.round,
                    let hole  = session.currentHole,
                    let score = round.score(for: hole) {
-                    Text("\(score.strokes) strokes")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.blue)
+                    HStack(spacing: 4) {
+                        Text("\(score.strokes) strokes")
+                            .font(.caption.bold())
+                            .foregroundStyle(.blue)
+                        if let label = score.scoreLabel {
+                            Text("· \(label)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+
+            Spacer()
+
+            // Finish button
+            Button {
+                showFinishConfirmation = true
+            } label: {
+                Text("Finish")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.red)
+                    .frame(height: 36)
+                    .padding(.horizontal, 14)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
         }
     }
 
-    private var distanceDisplay: some View {
-        VStack(spacing: 6) {
-            if let metres = session.distanceToGreenMetres {
-                let value = useYards ? metres * 1.09361 : metres
-                Text("\(Int(value.rounded()))")
-                    .font(.system(size: 88, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(.spring(duration: 0.3), value: Int(value.rounded()))
-            } else {
-                Text("–")
-                    .font(.system(size: 88, weight: .bold, design: .rounded))
-                    .foregroundStyle(.secondary)
+    // MARK: - Bottom card
+
+    private var bottomCard: some View {
+        VStack(spacing: 0) {
+            // Distance
+            distanceSection
+                .padding(.top, 16)
+                .padding(.horizontal, 16)
+
+            Divider()
+                .padding(.vertical, 12)
+                .padding(.horizontal, 16)
+
+            // Navigation + Enter Score
+            HStack(spacing: 12) {
+                // Previous hole
+                Button {
+                    session.goToPreviousHole()
+                } label: {
+                    Label("Prev", systemImage: "chevron.left")
+                        .labelStyle(.iconOnly)
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .background(.regularMaterial, in: Circle())
+                        .foregroundStyle(canGoPrevious ? .primary : .secondary)
+                }
+                .disabled(!canGoPrevious)
+
+                // Enter Score
+                Button {
+                    showScoreEntry = true
+                } label: {
+                    Label("Enter Score", systemImage: "pencil")
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+
+                // Next hole
+                Button {
+                    session.advanceToNextHole()
+                } label: {
+                    Label("Next", systemImage: "chevron.right")
+                        .labelStyle(.iconOnly)
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .background(.regularMaterial, in: Circle())
+                        .foregroundStyle(canGoNext ? .primary : .secondary)
+                }
+                .disabled(!canGoNext)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+        }
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+    }
+
+    // MARK: - Distance section
+
+    private var distanceSection: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let metres = session.distanceToGreenMetres {
+                    let value = useYards ? metres * 1.09361 : metres
+                    Text("\(Int(value.rounded()))")
+                        .font(.system(size: 72, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(.spring(duration: 0.3), value: Int(value.rounded()))
+                } else {
+                    Text("–")
+                        .font(.system(size: 72, weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+
+                Button {
+                    withAnimation { useYards.toggle() }
+                } label: {
+                    Text(useYards ? "yards  ⇄  metres" : "metres  ⇄  yards")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+
+                if session.distanceToGreenMetres == nil {
+                    Text("Acquiring GPS…")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
             }
 
-            Button {
-                withAnimation { useYards.toggle() }
-            } label: {
-                Text(useYards ? "yards  ⇄ metres" : "metres  ⇄ yards")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
+            Spacer()
 
-            if session.distanceToGreenMetres == nil {
-                Text("Acquiring GPS…")
+            // Compass / target icon to reinforce "distance to green"
+            VStack(spacing: 4) {
+                Image(systemName: "flag.fill")
+                    .font(.title)
+                    .foregroundStyle(.green)
+                Text("to green")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-    }
-
-    private var holeNavigation: some View {
-        HStack(spacing: 60) {
-            Button {
-                session.goToPreviousHole()
-            } label: {
-                Image(systemName: "chevron.left.circle.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(canGoPrevious ? .blue : .secondary)
-            }
-            .disabled(!canGoPrevious)
-
-            Button {
-                session.advanceToNextHole()
-            } label: {
-                Image(systemName: "chevron.right.circle.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(canGoNext ? .blue : .secondary)
-            }
-            .disabled(!canGoNext)
-        }
-        .padding(.bottom, 12)
-    }
-
-    private var enterScoreButton: some View {
-        Button {
-            showScoreEntry = true
-        } label: {
-            Label("Enter Score", systemImage: "pencil")
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .padding()
-        .background(.regularMaterial)
     }
 
     // MARK: - Helpers
