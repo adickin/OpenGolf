@@ -7,36 +7,25 @@ struct ActiveRoundView: View {
     @Environment(PhoneSessionManager.self) private var phoneSession
     @Environment(\.modelContext) private var context
 
-    @State private var showScoreEntry = false
     @State private var showFinishConfirmation = false
     @State private var showScorecard = false
     @State private var useYards = true
+    /// Score selected in the inline picker — defaults to hole par, pre-filled with saved score.
+    @State private var pendingStrokes: Int = 4
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            // ── Full-screen map ──────────────────────────────────────
+        ZStack {
             ActiveRoundMapView(session: session)
                 .ignoresSafeArea()
 
-            // ── Top bar ──────────────────────────────────────────────
-            VStack {
+            VStack(spacing: 0) {
                 topBar
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
                 Spacer()
-            }
-
-            // ── Bottom card ──────────────────────────────────────────
-            bottomCard
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-        }
-        .ignoresSafeArea(edges: .top)
-        // Score entry sheet
-        .sheet(isPresented: $showScoreEntry) {
-            if let hole = session.currentHole, let round = session.round {
-                HoleScoreEntryView(hole: hole, round: round)
-                    .presentationDetents([.medium])
+                bottomCard
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
             }
         }
         // Scorecard sheet
@@ -61,7 +50,6 @@ struct ActiveRoundView: View {
                 .presentationDetents([.large])
             }
         }
-        // Finish confirmation
         .confirmationDialog(
             "Finish Round?",
             isPresented: $showFinishConfirmation,
@@ -72,7 +60,12 @@ struct ActiveRoundView: View {
         } message: {
             Text("Your scorecard will be saved to history.")
         }
+        // Reset picker when hole changes
+        .onChange(of: session.currentHole?.osmWayId) { _, _ in
+            resetPendingScore()
+        }
         .onAppear {
+            resetPendingScore()
             phoneSession.onScoreReceived = { [weak session] holeRef, strokes, putts in
                 guard let session else { return }
                 Task { @MainActor in
@@ -89,10 +82,7 @@ struct ActiveRoundView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            // Scorecard button
-            Button {
-                showScorecard = true
-            } label: {
+            Button { showScorecard = true } label: {
                 Image(systemName: "list.number")
                     .font(.system(size: 17, weight: .semibold))
                     .frame(width: 36, height: 36)
@@ -102,27 +92,22 @@ struct ActiveRoundView: View {
 
             Spacer()
 
-            // Hole info pill
             VStack(spacing: 1) {
                 HStack(spacing: 6) {
                     Text("Hole \(session.currentHole?.ref ?? 1)")
                         .font(.headline)
                     if let par = session.currentHole?.par {
-                        Text("·")
-                            .foregroundStyle(.secondary)
-                        Text("Par \(par)")
-                            .font(.subheadline.weight(.medium))
+                        Text("·").foregroundStyle(.secondary)
+                        Text("Par \(par)").font(.subheadline.weight(.medium))
                     }
                     if let hcp = session.currentHole?.handicap {
-                        Text("·")
-                            .foregroundStyle(.secondary)
+                        Text("·").foregroundStyle(.secondary)
                         Text("HCP \(hcp)")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
                 }
-
-                // Show saved score if entered
+                // Saved score badge
                 if let round = session.round,
                    let hole  = session.currentHole,
                    let score = round.score(for: hole) {
@@ -131,9 +116,7 @@ struct ActiveRoundView: View {
                             .font(.caption.bold())
                             .foregroundStyle(.blue)
                         if let label = score.scoreLabel {
-                            Text("· \(label)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Text("· \(label)").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -144,10 +127,7 @@ struct ActiveRoundView: View {
 
             Spacer()
 
-            // Finish button
-            Button {
-                showFinishConfirmation = true
-            } label: {
+            Button { showFinishConfirmation = true } label: {
                 Text("Finish")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.red)
@@ -161,108 +141,85 @@ struct ActiveRoundView: View {
     // MARK: - Bottom card
 
     private var bottomCard: some View {
-        VStack(spacing: 0) {
-            // Distance
-            distanceSection
-                .padding(.top, 16)
-                .padding(.horizontal, 16)
+        HStack(spacing: 12) {
 
-            Divider()
-                .padding(.vertical, 12)
-                .padding(.horizontal, 16)
-
-            // Navigation + Enter Score
-            HStack(spacing: 12) {
-                // Previous hole
-                Button {
-                    session.goToPreviousHole()
-                } label: {
-                    Label("Prev", systemImage: "chevron.left")
-                        .labelStyle(.iconOnly)
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .background(.regularMaterial, in: Circle())
-                        .foregroundStyle(canGoPrevious ? .primary : .secondary)
-                }
-                .disabled(!canGoPrevious)
-
-                // Enter Score
-                Button {
-                    showScoreEntry = true
-                } label: {
-                    Label("Enter Score", systemImage: "pencil")
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-
-                // Next hole
-                Button {
-                    session.advanceToNextHole()
-                } label: {
-                    Label("Next", systemImage: "chevron.right")
-                        .labelStyle(.iconOnly)
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .background(.regularMaterial, in: Circle())
-                        .foregroundStyle(canGoNext ? .primary : .secondary)
-                }
-                .disabled(!canGoNext)
+            // ── Prev hole ────────────────────────────────────────────
+            Button { session.goToPreviousHole() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 32, height: 32)
+                    .background(.regularMaterial, in: Circle())
+                    .foregroundStyle(canGoPrevious ? .primary : Color(.tertiaryLabel))
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-        }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
-    }
+            .disabled(!canGoPrevious)
 
-    // MARK: - Distance section
-
-    private var distanceSection: some View {
-        HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                if let metres = session.distanceToGreenMetres {
-                    let value = useYards ? metres * 1.09361 : metres
-                    Text("\(Int(value.rounded()))")
-                        .font(.system(size: 72, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .animation(.spring(duration: 0.3), value: Int(value.rounded()))
-                } else {
-                    Text("–")
-                        .font(.system(size: 72, weight: .bold, design: .rounded))
-                        .foregroundStyle(.secondary)
+            // ── Distance ─────────────────────────────────────────────
+            VStack(alignment: .leading, spacing: 0) {
+                Group {
+                    if let metres = session.distanceToGreenMetres {
+                        let value = useYards ? metres * 1.09361 : metres
+                        Text("\(Int(value.rounded()))")
+                            .contentTransition(.numericText())
+                            .animation(.spring(duration: 0.3), value: Int(value.rounded()))
+                    } else {
+                        Text("–").foregroundStyle(.secondary)
+                    }
                 }
+                .font(.system(size: 38, weight: .bold, design: .rounded))
+                .monospacedDigit()
 
-                Button {
-                    withAnimation { useYards.toggle() }
-                } label: {
-                    Text(useYards ? "yards  ⇄  metres" : "metres  ⇄  yards")
-                        .font(.subheadline)
+                Button { withAnimation { useYards.toggle() } } label: {
+                    Text(useYards ? "yards" : "metres")
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-
-                if session.distanceToGreenMetres == nil {
-                    Text("Acquiring GPS…")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
             }
 
             Spacer()
 
-            // Compass / target icon to reinforce "distance to green"
-            VStack(spacing: 4) {
-                Image(systemName: "flag.fill")
-                    .font(.title)
-                    .foregroundStyle(.green)
-                Text("to green")
+            // ── Score picker ─────────────────────────────────────────
+            VStack(spacing: 2) {
+                Text("Score")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                Picker("Score", selection: $pendingStrokes) {
+                    ForEach(1...10, id: \.self) { n in
+                        Text("\(n)").tag(n)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                // Tint the picker label to show the selected score clearly
+                .tint(.primary)
+                .frame(minWidth: 54)
+                // Show to-par label below the picker
+                if let par = session.currentHole?.par {
+                    let diff = pendingStrokes - par
+                    Text(toParLabel(diff))
+                        .font(.caption2)
+                        .foregroundStyle(toParColor(diff))
+                }
+            }
+
+            // ── Next / Finish ─────────────────────────────────────────
+            Button { saveScoreAndAdvance() } label: {
+                HStack(spacing: 4) {
+                    Text(isLastHole ? "Finish" : "Next")
+                        .fontWeight(.semibold)
+                    Image(systemName: isLastHole ? "flag.checkered" : "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.blue, in: Capsule())
+                .foregroundStyle(.white)
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
     }
 
     // MARK: - Helpers
@@ -273,13 +230,67 @@ struct ActiveRoundView: View {
         return course.sortedHoles.first?.osmWayId != current.osmWayId
     }
 
-    private var canGoNext: Bool {
+    private var isLastHole: Bool {
         guard let course = session.round?.course,
               let current = session.currentHole else { return false }
-        return course.sortedHoles.last?.osmWayId != current.osmWayId
+        return course.sortedHoles.last?.osmWayId == current.osmWayId
+    }
+
+    private func toParLabel(_ diff: Int) -> String {
+        switch diff {
+        case ..<(-2): return "Albatross"
+        case -2:      return "Eagle"
+        case -1:      return "Birdie"
+        case  0:      return "Par"
+        case  1:      return "Bogey"
+        case  2:      return "Double"
+        default:      return "+\(diff)"
+        }
+    }
+
+    private func toParColor(_ diff: Int) -> Color {
+        switch diff {
+        case ..<(-1): return .yellow
+        case -1:      return .green
+        case  0:      return .primary
+        case  1:      return .secondary
+        default:      return .red
+        }
     }
 
     // MARK: - Actions
+
+    private func resetPendingScore() {
+        if let hole  = session.currentHole,
+           let round = session.round,
+           let saved = round.score(for: hole) {
+            pendingStrokes = saved.strokes
+        } else {
+            pendingStrokes = session.currentHole?.par ?? 4
+        }
+    }
+
+    private func saveScoreAndAdvance() {
+        guard let round = session.round,
+              let hole  = session.currentHole else { return }
+
+        // Upsert score
+        if let existing = round.score(for: hole) {
+            existing.strokes    = pendingStrokes
+            existing.recordedAt = .now
+        } else {
+            let score = HoleScore(hole: hole, round: round, strokes: pendingStrokes)
+            context.insert(score)
+            round.scores.append(score)
+        }
+        try? context.save()
+
+        if isLastHole {
+            showFinishConfirmation = true
+        } else {
+            session.advanceToNextHole()
+        }
+    }
 
     private func finishRound() {
         session.finishRound()
@@ -290,7 +301,6 @@ struct ActiveRoundView: View {
         guard let round = session.round,
               let hole  = session.round?.course?.sortedHoles.first(where: { $0.ref == holeRef })
         else { return }
-
         if let existing = round.score(for: hole) {
             existing.strokes = strokes
             existing.putts   = putts

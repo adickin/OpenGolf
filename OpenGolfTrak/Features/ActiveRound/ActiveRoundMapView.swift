@@ -1,70 +1,113 @@
 import SwiftUI
 import MapKit
+import CoreLocation
 
-/// A compact course map used during an active round.
-/// Highlights the current hole and shows the user's live GPS position.
+/// Full-screen map used during an active round.
+///
+/// - Draws the fairway polygon (pale green) and green polygon (mint) for the current hole.
+///   Falls back to the tee-to-green line if polygon data is absent.
+/// - Renders a shot-planning overlay: white dashed line (you → target) + yellow dashed line
+///   (target → green), each labelled with yards.
+/// - Tap anywhere on the map to move the shot target.
 struct ActiveRoundMapView: View {
 
     let session: RoundSession
 
     @State private var position: MapCameraPosition
+    @State private var shotTarget: CLLocationCoordinate2D?
 
     init(session: RoundSession) {
         self.session = session
         _position = State(initialValue: Self.initialPosition(for: session))
     }
 
+    // MARK: - Body
+
     var body: some View {
-        Map(position: $position) {
-            courseContent
-            currentHoleContent
-            UserAnnotation()
+        MapReader { proxy in
+            Map(position: $position) {
+                courseContextContent
+                currentHoleContent
+                shotPlanningContent
+                UserAnnotation()
+            }
+            .mapStyle(.hybrid(elevation: .flat))
+            .mapControls { }
+            .onTapGesture { screenPoint in
+                if let coord = proxy.convert(screenPoint, from: .local) {
+                    shotTarget = coord
+                }
+            }
         }
-        .mapStyle(.hybrid(elevation: .flat))
-        .mapControls { }
         .onChange(of: session.currentHole?.osmWayId) { _, _ in
             focusOnCurrentHole()
+            resetShotTarget()
+        }
+        .onAppear {
+            resetShotTarget()
         }
     }
 
-    // MARK: - Map content
+    // MARK: - Course context (all other holes, subtle)
 
     @MapContentBuilder
-    private var courseContent: some MapContent {
+    private var courseContextContent: some MapContent {
         if let course = session.round?.course {
-            // Course boundary
             if !course.boundaryCoords.isEmpty {
                 MapPolygon(coordinates: course.boundaryCoords)
                     .foregroundStyle(.clear)
-                    .stroke(.white.opacity(0.5), lineWidth: 1.5)
+                    .stroke(.white.opacity(0.4), lineWidth: 1.5)
             }
-
-            // All hole lines — subtle
             ForEach(course.sortedHoles) { hole in
-                MapPolyline(coordinates: hole.wayCoordinates)
-                    .stroke(.white.opacity(0.3),
-                            style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                if hole.osmWayId != session.currentHole?.osmWayId {
+                    MapPolyline(coordinates: hole.wayCoordinates)
+                        .stroke(.white.opacity(0.25),
+                                style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                }
             }
         }
     }
+
+    // MARK: - Current hole (polygons + markers)
 
     @MapContentBuilder
     private var currentHoleContent: some MapContent {
         if let hole = session.currentHole {
-            // Active hole — bright and solid
-            MapPolyline(coordinates: hole.wayCoordinates)
-                .stroke(.yellow, style: StrokeStyle(lineWidth: 3))
+            let course     = session.round?.course
+            let fairwayPoly = course.flatMap {
+                nearestFeature(type: .fairway, near: holeMidpointCoord(hole), in: $0)
+            }
+            let greenPoly = course.flatMap {
+                nearestFeature(type: .green, near: hole.greenCoordinate, in: $0)
+            }
 
-            // Green marker
+            // Fairway — pale green fill, or fall back to yellow hole line
+            if let fairwayPoly, !fairwayPoly.coordinates.isEmpty {
+                MapPolygon(coordinates: fairwayPoly.coordinates)
+                    .foregroundStyle(Color(red: 0.28, green: 0.72, blue: 0.28).opacity(0.30))
+                    .stroke(Color(red: 0.28, green: 0.72, blue: 0.28).opacity(0.75), lineWidth: 1.5)
+            } else {
+                MapPolyline(coordinates: hole.wayCoordinates)
+                    .stroke(.yellow, style: StrokeStyle(lineWidth: 3))
+            }
+
+            // Green — brighter mint fill
+            if let greenPoly, !greenPoly.coordinates.isEmpty {
+                MapPolygon(coordinates: greenPoly.coordinates)
+                    .foregroundStyle(Color.mint.opacity(0.55))
+                    .stroke(Color.mint, lineWidth: 2)
+            }
+
+            // Green centre pin (always shown)
             Annotation("", coordinate: hole.greenCoordinate, anchor: .center) {
                 Circle()
                     .fill(.green)
-                    .frame(width: 14, height: 14)
+                    .frame(width: 12, height: 12)
                     .overlay(Circle().stroke(.white, lineWidth: 2))
                     .shadow(radius: 2)
             }
 
-            // Hole number at tee
+            // Tee number badge
             Annotation("", coordinate: hole.teeCoordinate, anchor: .center) {
                 ZStack {
                     Circle().fill(.white).frame(width: 20, height: 20).shadow(radius: 1)
@@ -76,15 +119,170 @@ struct ActiveRoundMapView: View {
         }
     }
 
+    // MARK: - Shot planning overlay
+
+    // Precomputed to keep the @MapContentBuilder body free of complex expressions.
+
+    private struct ShotPlanData {
+        let target: CLLocationCoordinate2D
+        let green: CLLocationCoordinate2D
+        let targetMid: CLLocationCoordinate2D   // midpoint target→green
+        let targetToGreenYards: Int
+        let userCoord: CLLocationCoordinate2D?
+        let userMid: CLLocationCoordinate2D?    // midpoint user→target
+        let userToTargetYards: Int?
+    }
+
+    private var shotPlanData: ShotPlanData? {
+        guard let target = shotTarget, let hole = session.currentHole else { return nil }
+        let green = hole.greenCoordinate
+        let t2gYds = distanceYards(from: target, to: green)
+        let targetMid = midpoint(target, green)
+
+        if let userLoc = session.currentLocation {
+            let userCoord = userLoc.coordinate
+            return ShotPlanData(
+                target: target,
+                green: green,
+                targetMid: targetMid,
+                targetToGreenYards: t2gYds,
+                userCoord: userCoord,
+                userMid: midpoint(userCoord, target),
+                userToTargetYards: distanceYards(from: userCoord, to: target)
+            )
+        }
+        return ShotPlanData(
+            target: target,
+            green: green,
+            targetMid: targetMid,
+            targetToGreenYards: t2gYds,
+            userCoord: nil,
+            userMid: nil,
+            userToTargetYards: nil
+        )
+    }
+
+    @MapContentBuilder
+    private var shotPlanningContent: some MapContent {
+        if let d = shotPlanData {
+            // ── Target → green (yellow dashed) ───────────────────────
+            MapPolyline(coordinates: [d.target, d.green])
+                .stroke(.yellow, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+
+            Annotation("", coordinate: d.targetMid, anchor: .center) {
+                distanceBadge("\(d.targetToGreenYards) yds", tint: .yellow)
+            }
+
+            // ── User → target (white dashed, GPS-gated) ──────────────
+            if let userCoord = d.userCoord,
+               let userMid   = d.userMid,
+               let u2tYds    = d.userToTargetYards {
+                MapPolyline(coordinates: [userCoord, d.target])
+                    .stroke(.white, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+
+                Annotation("", coordinate: userMid, anchor: .center) {
+                    distanceBadge("\(u2tYds) yds", tint: .white)
+                }
+            }
+
+            // ── Shot target marker ────────────────────────────────────
+            Annotation("", coordinate: d.target, anchor: .center) {
+                ZStack {
+                    Circle()
+                        .fill(.white.opacity(0.9))
+                        .frame(width: 18, height: 18)
+                    Circle()
+                        .strokeBorder(Color.blue, lineWidth: 3)
+                        .frame(width: 18, height: 18)
+                }
+                .shadow(radius: 3)
+            }
+        }
+    }
+
+    // MARK: - Shot target management
+
+    private func resetShotTarget() {
+        guard let hole = session.currentHole else { shotTarget = nil; return }
+        if let course = session.round?.course,
+           let fairway = nearestFeature(type: .fairway, near: holeMidpointCoord(hole), in: course),
+           !fairway.coordinates.isEmpty {
+            shotTarget = centroid(of: fairway.coordinates)
+        } else {
+            shotTarget = twoThirdsPoint(of: hole.wayCoordinates)
+        }
+    }
+
+    // MARK: - Feature lookup (spatial proximity, max 250 m)
+
+    private func nearestFeature(type featureType: CourseFeature.FeatureType,
+                                 near reference: CLLocationCoordinate2D,
+                                 in course: GolfCourse) -> CourseFeature? {
+        let refLoc = CLLocation(latitude: reference.latitude, longitude: reference.longitude)
+        let maxDist: CLLocationDistance = 250
+        return course.features
+            .filter { $0.featureType == featureType && !$0.coordinates.isEmpty }
+            .compactMap { feature -> (CourseFeature, CLLocationDistance)? in
+                let c = centroid(of: feature.coordinates)
+                let d = refLoc.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+                return d < maxDist ? (feature, d) : nil
+            }
+            .min(by: { $0.1 < $1.1 })
+            .map(\.0)
+    }
+
+    // MARK: - Geometry helpers
+
+    private func holeMidpointCoord(_ hole: GolfHole) -> CLLocationCoordinate2D {
+        let coords = hole.wayCoordinates
+        guard !coords.isEmpty else { return hole.greenCoordinate }
+        return coords[coords.count / 2]
+    }
+
+    private func centroid(of coords: [CLLocationCoordinate2D]) -> CLLocationCoordinate2D {
+        guard !coords.isEmpty else { return CLLocationCoordinate2D() }
+        let lat = coords.map(\.latitude).reduce(0, +)  / Double(coords.count)
+        let lon = coords.map(\.longitude).reduce(0, +) / Double(coords.count)
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
+
+    private func midpoint(_ a: CLLocationCoordinate2D,
+                           _ b: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
+        CLLocationCoordinate2D(
+            latitude:  (a.latitude  + b.latitude)  / 2,
+            longitude: (a.longitude + b.longitude) / 2
+        )
+    }
+
+    private func twoThirdsPoint(of coords: [CLLocationCoordinate2D]) -> CLLocationCoordinate2D {
+        guard !coords.isEmpty else { return CLLocationCoordinate2D() }
+        return coords[min(coords.count * 2 / 3, coords.count - 1)]
+    }
+
+    private func distanceYards(from: CLLocationCoordinate2D,
+                                to: CLLocationCoordinate2D) -> Int {
+        let a = CLLocation(latitude: from.latitude, longitude: from.longitude)
+        let b = CLLocation(latitude: to.latitude,   longitude: to.longitude)
+        return Int((a.distance(from: b) * 1.09361).rounded())
+    }
+
+    // MARK: - Distance badge
+
+    @ViewBuilder
+    private func distanceBadge(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.caption.bold())
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(.black.opacity(0.65), in: Capsule())
+    }
+
     // MARK: - Camera
 
     private static func initialPosition(for session: RoundSession) -> MapCameraPosition {
-        if let hole = session.currentHole {
-            return .region(region(for: hole))
-        }
-        if let course = session.round?.course {
-            return CourseMapView.cameraPosition(for: course)
-        }
+        if let hole = session.currentHole { return .region(region(for: hole)) }
+        if let course = session.round?.course { return CourseMapView.cameraPosition(for: course) }
         return .automatic
     }
 
@@ -97,7 +295,7 @@ struct ActiveRoundMapView: View {
 
     private static func region(for hole: GolfHole) -> MKCoordinateRegion {
         let coords = hole.wayCoordinates
-        guard !coords.isEmpty else {
+        guard coords.count >= 2 else {
             return MKCoordinateRegion(
                 center: hole.teeCoordinate,
                 span: MKCoordinateSpan(latitudeDelta: 0.003, longitudeDelta: 0.003)
