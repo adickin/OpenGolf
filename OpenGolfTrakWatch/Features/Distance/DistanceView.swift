@@ -89,30 +89,73 @@ struct DistanceView: View {
     // MARK: - Full-screen map layout (far from green)
 
     private var fullScreenMapLayout: some View {
-        ZStack(alignment: .bottom) {
-            // Map fills the entire Watch screen edge-to-edge
+        ZStack {
+            // Map fills edge-to-edge, behind everything
             holeMapView
                 .ignoresSafeArea()
 
-            // Floating header pill at top
-            VStack {
-                holeHeader
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.top, 4)
-                    .padding(.horizontal, 6)
-                Spacer()
-            }
+            VStack(spacing: 0) {
+                // Top-left: compact hole info, no panel
+                HStack(alignment: .top) {
+                    mapHoleInfo
+                        .padding(.leading, 6)
+                        .padding(.top, 2)
+                    Spacer()
+                }
 
-            // Floating bottom bar
-            bottomBar
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                .padding(.horizontal, 4)
-                .padding(.bottom, 2)
+                Spacer()
+
+                // Bottom corners: bare ◀ and Next ▶, no glass panel
+                HStack(alignment: .bottom) {
+                    // Back — bottom left
+                    Button {
+                        if currentHoleIndex > 0 { currentHoleIndex -= 1 }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(currentHoleIndex > 0 ? .white : .white.opacity(0.25))
+                            .shadow(color: .black.opacity(0.9), radius: 3)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(currentHoleIndex == 0)
+                    .padding(.leading, 8)
+                    .padding(.bottom, 8)
+
+                    Spacer()
+
+                    // Next — bottom right
+                    Button { showScoreEntry = true } label: {
+                        let isLast = currentHoleIndex == payload.holes.count - 1
+                        HStack(spacing: 3) {
+                            Text(isLast ? "Finish" : "Next")
+                                .font(.system(size: 13, weight: .bold))
+                            Image(systemName: isLast ? "flag.checkered" : "chevron.right")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.9), radius: 3)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 8)
+                    .padding(.bottom, 8)
+                }
+            }
         }
+    }
+
+    /// Compact hole / par label overlaid on the map — white text + drop shadow for readability.
+    private var mapHoleInfo: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Hole \(currentHole?.ref ?? 1)")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white)
+            if let par = currentHole?.par {
+                Text("Par \(par)\(currentHole?.handicap != nil ? "  HCP \(currentHole!.handicap!)" : "")")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        }
+        .shadow(color: .black.opacity(0.9), radius: 3, x: 0, y: 1)
     }
 
     // MARK: - Near-green layout
