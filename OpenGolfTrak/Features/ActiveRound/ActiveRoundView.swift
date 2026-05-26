@@ -10,8 +10,11 @@ struct ActiveRoundView: View {
     @State private var showFinishConfirmation = false
     @State private var showScorecard = false
     @State private var useYards = true
-    /// Score selected in the inline picker — defaults to hole par, pre-filled with saved score.
+    /// Stroke count from the inline picker — defaults to par, pre-filled from saved score.
     @State private var pendingStrokes: Int = 4
+    /// Putt count — nil means the user hasn't opted to track putts for this hole.
+    @State private var pendingPutts: Int? = nil
+    @State private var showPuttsPicker = false
 
     var body: some View {
         ZStack {
@@ -178,27 +181,62 @@ struct ActiveRoundView: View {
 
             Spacer()
 
-            // ── Score picker ─────────────────────────────────────────
-            VStack(spacing: 2) {
-                Text("Score")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Picker("Score", selection: $pendingStrokes) {
-                    ForEach(1...10, id: \.self) { n in
-                        Text("\(n)").tag(n)
+            // ── Score pickers (strokes + optional putts) ─────────────
+            VStack(alignment: .trailing, spacing: 4) {
+                // Strokes (always visible)
+                VStack(spacing: 2) {
+                    Text("Strokes")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Picker("Strokes", selection: $pendingStrokes) {
+                        ForEach(1...10, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .tint(.primary)
+                    .frame(minWidth: 54)
+                    if let par = session.currentHole?.par {
+                        let diff = pendingStrokes - par
+                        Text(toParLabel(diff))
+                            .font(.caption2)
+                            .foregroundStyle(toParColor(diff))
                     }
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                // Tint the picker label to show the selected score clearly
-                .tint(.primary)
-                .frame(minWidth: 54)
-                // Show to-par label below the picker
-                if let par = session.currentHole?.par {
-                    let diff = pendingStrokes - par
-                    Text(toParLabel(diff))
-                        .font(.caption2)
-                        .foregroundStyle(toParColor(diff))
+
+                // Putts (optional)
+                if showPuttsPicker {
+                    HStack(spacing: 4) {
+                        Picker("Putts", selection: Binding(
+                            get: { pendingPutts ?? 2 },
+                            set: { pendingPutts = $0 }
+                        )) {
+                            ForEach(0...5, id: \.self) { Text("\($0)p").tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .tint(.secondary)
+                        .frame(minWidth: 48)
+
+                        Button {
+                            showPuttsPicker = false
+                            pendingPutts = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .font(.system(size: 14))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    Button {
+                        showPuttsPicker = true
+                        pendingPutts = 2
+                    } label: {
+                        Label("+ putts", systemImage: "plus")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -265,8 +303,17 @@ struct ActiveRoundView: View {
            let round = session.round,
            let saved = round.score(for: hole) {
             pendingStrokes = saved.strokes
+            if let p = saved.putts {
+                pendingPutts = p
+                showPuttsPicker = true
+            } else {
+                pendingPutts = nil
+                showPuttsPicker = false
+            }
         } else {
             pendingStrokes = session.currentHole?.par ?? 4
+            pendingPutts = nil
+            showPuttsPicker = false
         }
     }
 
@@ -277,9 +324,11 @@ struct ActiveRoundView: View {
         // Upsert score
         if let existing = round.score(for: hole) {
             existing.strokes    = pendingStrokes
+            existing.putts      = pendingPutts
             existing.recordedAt = .now
         } else {
-            let score = HoleScore(hole: hole, round: round, strokes: pendingStrokes)
+            let score = HoleScore(hole: hole, round: round,
+                                  strokes: pendingStrokes, putts: pendingPutts)
             context.insert(score)
             round.scores.append(score)
         }
