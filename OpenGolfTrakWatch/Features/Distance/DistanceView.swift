@@ -47,20 +47,12 @@ struct DistanceView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                holeHeader
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4)
-
+            Group {
                 if isNearGreen {
-                    greenDistancesView
+                    nearGreenLayout
                 } else {
-                    holeMapView
+                    fullScreenMapLayout
                 }
-
-                bottomBar
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 4)
             }
             .navigationDestination(isPresented: $showScoreEntry) {
                 if let hole = currentHole {
@@ -83,18 +75,57 @@ struct DistanceView: View {
         }
         .onAppear {
             locationManager.start()
-            // Sync initial hole from iPhone
             if let ref = currentHoleRef { syncToHoleRef(ref) }
             resetShotTarget()
             focusMapOnCurrentHole()
-            // Listen for iPhone hole changes
-            connectivity.onHoleChanged = { ref in
-                syncToHoleRef(ref)
-            }
+            connectivity.onHoleChanged = { ref in syncToHoleRef(ref) }
         }
         .onDisappear {
             locationManager.stop()
             connectivity.onHoleChanged = nil
+        }
+    }
+
+    // MARK: - Full-screen map layout (far from green)
+
+    private var fullScreenMapLayout: some View {
+        ZStack(alignment: .bottom) {
+            // Map fills the entire Watch screen edge-to-edge
+            holeMapView
+                .ignoresSafeArea()
+
+            // Floating header pill at top
+            VStack {
+                holeHeader
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 4)
+                    .padding(.horizontal, 6)
+                Spacer()
+            }
+
+            // Floating bottom bar
+            bottomBar
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 4)
+                .padding(.bottom, 2)
+        }
+    }
+
+    // MARK: - Near-green layout
+
+    private var nearGreenLayout: some View {
+        VStack(spacing: 0) {
+            holeHeader
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+            greenDistancesView
+            bottomBar
+                .padding(.horizontal, 8)
+                .padding(.bottom, 4)
         }
     }
 
@@ -186,7 +217,6 @@ struct DistanceView: View {
             }
             .mapStyle(.hybrid(elevation: .flat))
             .mapControls { }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onTapGesture { point in
                 if let coord = proxy.convert(point, from: .local) {
                     shotTarget = coord
@@ -363,13 +393,15 @@ struct DistanceView: View {
             latitude:  (lats.min()! + lats.max()!) / 2,
             longitude: (lons.min()! + lons.max()!) / 2
         )
-        mapPosition = .region(MKCoordinateRegion(
-            center: center,
-            span: MKCoordinateSpan(
-                latitudeDelta:  (lats.max()! - lats.min()!) * 3,
-                longitudeDelta: (lons.max()! - lons.min()!) * 3
-            )
-        ))
+        withAnimation(.easeInOut(duration: 0.5)) {
+            mapPosition = .region(MKCoordinateRegion(
+                center: center,
+                span: MKCoordinateSpan(
+                    latitudeDelta:  max((lats.max()! - lats.min()!) * 1.8, 0.002),
+                    longitudeDelta: max((lons.max()! - lons.min()!) * 1.8, 0.002)
+                )
+            ))
+        }
     }
 
     // MARK: - Green distances
