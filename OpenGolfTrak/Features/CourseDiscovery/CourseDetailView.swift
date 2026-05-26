@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreLocation
 
 struct CourseDetailView: View {
 
@@ -222,21 +223,42 @@ struct CourseDetailView: View {
             return
         }
 
-        // Push course + hole data to Watch
+        // Push course + hole data to Watch (include way coords + green polygon)
         let payload = RoundPayload(
             roundId: round.id,
             courseName: course.name,
-            holes: course.sortedHoles.map {
-                HolePayload(
-                    ref:       $0.ref,
-                    par:       $0.par,
-                    handicap:  $0.handicap,
-                    greenLat:  $0.greenLat,
-                    greenLon:  $0.greenLon
+            holes: course.sortedHoles.map { hole in
+                let greenPoly = nearestGreenFeature(for: hole, in: course)
+                return HolePayload(
+                    ref:               hole.ref,
+                    par:               hole.par,
+                    handicap:          hole.handicap,
+                    greenLat:          hole.greenLat,
+                    greenLon:          hole.greenLon,
+                    wayLats:           hole.wayLats,
+                    wayLons:           hole.wayLons,
+                    greenPolygonLats:  greenPoly?.lats ?? [],
+                    greenPolygonLons:  greenPoly?.lons ?? []
                 )
             }
         )
         phoneSession.sendRoundToWatch(payload)
+    }
+
+    /// Spatially find the green polygon closest to the hole's green coordinate (within 150 m).
+    private func nearestGreenFeature(for hole: GolfHole, in course: GolfCourse) -> CourseFeature? {
+        let greenLoc = CLLocation(latitude: hole.greenLat, longitude: hole.greenLon)
+        return course.features
+            .filter { $0.featureType == .green && !$0.lats.isEmpty }
+            .compactMap { feature -> (CourseFeature, Double)? in
+                let lats = feature.lats, lons = feature.lons
+                let cLat = lats.reduce(0, +) / Double(lats.count)
+                let cLon = lons.reduce(0, +) / Double(lons.count)
+                let dist = greenLoc.distance(from: CLLocation(latitude: cLat, longitude: cLon))
+                return dist < 150 ? (feature, dist) : nil
+            }
+            .min(by: { $0.1 < $1.1 })
+            .map(\.0)
     }
 
     // MARK: - Data loading

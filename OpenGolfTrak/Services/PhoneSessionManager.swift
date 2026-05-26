@@ -5,7 +5,7 @@ import Observation
 /// Manages the WatchConnectivity session on the iPhone side.
 ///
 /// Sends a `RoundPayload` to the Watch when a round is started.
-/// Receives score updates from the Watch as the user enters them on their wrist.
+/// Receives score updates and hole-change messages from the Watch.
 @MainActor
 @Observable
 final class PhoneSessionManager: NSObject {
@@ -16,6 +16,9 @@ final class PhoneSessionManager: NSObject {
 
     /// Called on the main actor when the Watch sends a score update.
     var onScoreReceived: ((Int, Int, Int?) -> Void)?
+
+    /// Called on the main actor when the Watch changes hole.
+    var onHoleChanged: ((Int) -> Void)?
 
     // MARK: - Init
 
@@ -43,15 +46,25 @@ final class PhoneSessionManager: NSObject {
                 print("[PhoneSessionManager] sendMessage error: \(error)")
             }
         } else {
-            // transferUserInfo guarantees delivery even when Watch is not immediately reachable
             WCSession.default.transferUserInfo(message)
+        }
+    }
+
+    // MARK: - Send hole change to Watch
+
+    func sendHoleChange(_ holeRef: Int) {
+        guard WCSession.isSupported(),
+              WCSession.default.activationState == .activated,
+              WCSession.default.isReachable
+        else { return }
+        let message: [String: Any] = ["type": "holeChange", "holeRef": holeRef]
+        WCSession.default.sendMessage(message, replyHandler: nil) { error in
+            print("[PhoneSessionManager] sendHoleChange error: \(error)")
         }
     }
 }
 
 // MARK: - WCSessionDelegate
-// All WCSessionDelegate callbacks arrive on a background thread.
-// Each method is nonisolated and hops to @MainActor via Task.
 
 extension PhoneSessionManager: WCSessionDelegate {
 
@@ -67,19 +80,35 @@ extension PhoneSessionManager: WCSessionDelegate {
         Task { @MainActor in self.isWatchReachable = reachable }
     }
 
-    // Required on iOS
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) {
         WCSession.default.activate()
     }
 
-    /// Receives score updates sent from the Watch during a round.
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
-        guard message["type"] as? String == "score",
-              let holeRef = message["holeRef"] as? Int,
-              let strokes  = message["strokes"]  as? Int
+        switch message["type"] as? String {
+        case "score":
+            guard let holeRef = message["holeRef"] as? Int,
+                  let strokes  = message["strokes"]  as? Int
+            else { return }
+            let putts = message["putts"] as? Int
+            Task { @MainActor in self.onScoreReceived?(holeRef, strokes, putts) }
+
+        case "holeChange":
+            guard let ref = message["holeRef"] as? Int else { return }
+            Task { @MainActor in self.onHoleChanged?(ref) }
+
+        default:
+            break
+        }
+    }
+
+    nonisolated func session(_ session: WCSession,
+                             didReceiveUserInfo userInfo: [String: Any]) {
+        guard userInfo["type"] as? String == "roundStart",
+              let data    = userInfo["payload"] as? Data,
+              let _       = try? JSONDecoder().decode(RoundPayload.self, from: data)
         else { return }
-        let putts = message["putts"] as? Int
-        Task { @MainActor in self.onScoreReceived?(holeRef, strokes, putts) }
+        // UserInfo delivery of roundStart — Watch handles this side
     }
 }

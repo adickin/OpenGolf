@@ -14,7 +14,7 @@ settings:
     DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
 
 schemes:
-  # Full app — requires watchOS simulator installed
+  # Full app — iOS + embedded Watch app (requires watchOS simulator)
   OpenGolfTrak:
     build:
       targets:
@@ -60,9 +60,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.opengolftrak.app
         SWIFT_STRICT_CONCURRENCY: complete
-    # NOTE: Add Watch app dependency via Xcode → Targets → OpenGolfTrak
-    # → General → "Apple Watch App" after installing the watchOS simulator.
-    # XcodeGen omits this to allow iOS-only builds without watchOS runtime.
+    dependencies:
+      - target: OpenGolfTrakWatch
+        embed: true
 
   # ── watchOS App ────────────────────────────────────────────
   OpenGolfTrakWatch:

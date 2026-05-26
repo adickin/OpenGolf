@@ -75,9 +75,14 @@ struct ActiveRoundView: View {
                     saveWatchScore(holeRef: holeRef, strokes: strokes, putts: putts, session: session)
                 }
             }
+            // Watch changed hole → update iOS session
+            phoneSession.onHoleChanged = { [weak session] holeRef in
+                session?.setCurrentHoleByRef(holeRef)
+            }
         }
         .onDisappear {
             phoneSession.onScoreReceived = nil
+            phoneSession.onHoleChanged = nil
         }
     }
 
@@ -147,7 +152,10 @@ struct ActiveRoundView: View {
         HStack(spacing: 12) {
 
             // ── Prev hole ────────────────────────────────────────────
-            Button { session.goToPreviousHole() } label: {
+            Button {
+                session.goToPreviousHole()
+                if let ref = session.currentHole?.ref { phoneSession.sendHoleChange(ref) }
+            } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 14, weight: .semibold))
                     .frame(width: 32, height: 32)
@@ -338,6 +346,7 @@ struct ActiveRoundView: View {
             showFinishConfirmation = true
         } else {
             session.advanceToNextHole()
+            if let ref = session.currentHole?.ref { phoneSession.sendHoleChange(ref) }
         }
     }
 

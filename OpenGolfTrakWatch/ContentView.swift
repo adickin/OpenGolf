@@ -5,7 +5,10 @@ struct ContentView: View {
 
     var body: some View {
         if let payload = connectivity.receivedPayload {
-            DistanceView(payload: payload)
+            DistanceView(
+                payload: payload,
+                currentHoleRef: connectivity.currentHoleRef
+            )
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "iphone.and.arrow.forward")

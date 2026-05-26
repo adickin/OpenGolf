@@ -118,6 +118,12 @@ final class RoundSession {
         updateDistance()
     }
 
+    /// Jump to the hole matching the given ref number — used for Watch-initiated hole changes.
+    func setCurrentHoleByRef(_ ref: Int) {
+        guard let hole = round?.course?.sortedHoles.first(where: { $0.ref == ref }) else { return }
+        selectHole(hole)
+    }
+
     // MARK: - Private
 
     private func startLocationUpdates() throws {
