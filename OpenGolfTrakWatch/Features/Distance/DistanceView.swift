@@ -87,75 +87,97 @@ struct DistanceView: View {
     }
 
     // MARK: - Full-screen map layout (far from green)
+    //
+    // Gesture strategy on watchOS:
+    //   • The Map itself has NO tap gesture — native MapKit gesture recognizers
+    //     bypass SwiftUI's gesture priority system, so buttons in a ZStack/overlay
+    //     over a tap-gesture Map will never win.
+    //   • Instead we wrap everything in MapReader and add a transparent Color.clear
+    //     overlay that holds the shot-planning tap. SwiftUI routes gestures to the
+    //     highest overlay first, so buttons added in LATER overlays always win.
 
     private var fullScreenMapLayout: some View {
-        ZStack {
-            // Map fills edge-to-edge, behind everything
-            holeMapView
+        MapReader { proxy in
+            holeMapView                         // Map with no tap gesture
                 .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                // Top-left: compact hole info, no panel
-                HStack(alignment: .top) {
-                    mapHoleInfo
-                        .padding(.leading, 6)
-                        .padding(.top, 2)
-                    Spacer()
-                }
-
-                Spacer()
-
-                // Bottom corners: bare ◀ and Next ▶, no glass panel
-                HStack(alignment: .bottom) {
-                    // Back — bottom left
-                    Button {
-                        if currentHoleIndex > 0 { currentHoleIndex -= 1 }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(currentHoleIndex > 0 ? .white : .white.opacity(0.25))
-                            .shadow(color: .black.opacity(0.9), radius: 3)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(currentHoleIndex == 0)
-                    .padding(.leading, 8)
-                    .padding(.bottom, 8)
-
-                    Spacer()
-
-                    // Next — bottom right
-                    Button { showScoreEntry = true } label: {
-                        let isLast = currentHoleIndex == payload.holes.count - 1
-                        HStack(spacing: 3) {
-                            Text(isLast ? "Finish" : "Next")
-                                .font(.system(size: 13, weight: .bold))
-                            Image(systemName: isLast ? "flag.checkered" : "chevron.right")
-                                .font(.system(size: 11, weight: .bold))
+                // Layer 1 — full-screen transparent tap catcher (shot planning)
+                .overlay {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { point in
+                            if let coord = proxy.convert(point, from: .local) {
+                                shotTarget = coord
+                            }
                         }
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.9), radius: 3)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, 8)
-                    .padding(.bottom, 8)
                 }
-            }
+                // Layer 2 — hole info (top-left), ABOVE tap catcher
+                .overlay(alignment: .topLeading) {
+                    mapHoleInfo
+                        .padding(.leading, 8)
+                        .padding(.top, 4)
+                }
+                // Layer 3 — back button (bottom-left), wins gestures over all lower layers
+                .overlay(alignment: .bottomLeading) {
+                    mapBackButton
+                        .padding(.leading, 2)
+                        .padding(.bottom, 2)
+                }
+                // Layer 4 — next/finish button (bottom-right), wins gestures over all lower layers
+                .overlay(alignment: .bottomTrailing) {
+                    mapNextButton
+                        .padding(.trailing, 2)
+                        .padding(.bottom, 2)
+                }
         }
     }
 
-    /// Compact hole / par label overlaid on the map — white text + drop shadow for readability.
     private var mapHoleInfo: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("Hole \(currentHole?.ref ?? 1)")
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.white)
             if let par = currentHole?.par {
-                Text("Par \(par)\(currentHole?.handicap != nil ? "  HCP \(currentHole!.handicap!)" : "")")
-                    .font(.system(size: 10, weight: .medium))
+                let hcpStr = currentHole?.handicap.map { "  HCP \($0)" } ?? ""
+                Text("Par \(par)\(hcpStr)")
+                    .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.white.opacity(0.85))
             }
         }
         .shadow(color: .black.opacity(0.9), radius: 3, x: 0, y: 1)
+    }
+
+    private var mapBackButton: some View {
+        Button {
+            if currentHoleIndex > 0 { currentHoleIndex -= 1 }
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)        // larger hit area
+                .background(Color.black.opacity(0.65), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .contentShape(Circle())
+        .disabled(currentHoleIndex == 0)
+        .opacity(currentHoleIndex == 0 ? 0.3 : 1)
+    }
+
+    private var mapNextButton: some View {
+        let isLast = currentHoleIndex == payload.holes.count - 1
+        return Button { showScoreEntry = true } label: {
+            HStack(spacing: 3) {
+                Text(isLast ? "Finish" : "Next")
+                    .font(.system(size: 12, weight: .bold))
+                Image(systemName: isLast ? "flag.checkered" : "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)                   // taller tap target
+            .background(Color.black.opacity(0.65), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .contentShape(Capsule())
     }
 
     // MARK: - Near-green layout
@@ -194,78 +216,74 @@ struct DistanceView: View {
 
     // MARK: - Far mode: hole map
 
+    // Returns the map with annotations but NO tap gesture.
+    // Tap handling lives in fullScreenMapLayout's Color.clear overlay so that
+    // SwiftUI overlay gesture priority gives buttons guaranteed precedence.
     private var holeMapView: some View {
-        MapReader { proxy in
-            Map(position: $mapPosition) {
-                // Hole way (white)
-                if let hole = currentHole, hole.wayLats.count >= 2 {
-                    let coords = zip(hole.wayLats, hole.wayLons)
-                        .map { CLLocationCoordinate2D(latitude: $0, longitude: $1) }
-                    MapPolyline(coordinates: coords)
-                        .stroke(.white.opacity(0.7),
-                                style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+        Map(position: $mapPosition) {
+            // Hole way (white dashed)
+            if let hole = currentHole, hole.wayLats.count >= 2 {
+                let coords = zip(hole.wayLats, hole.wayLons)
+                    .map { CLLocationCoordinate2D(latitude: $0, longitude: $1) }
+                MapPolyline(coordinates: coords)
+                    .stroke(.white.opacity(0.7),
+                            style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+            }
+
+            // Shot target lines + markers
+            if let target = shotTarget, let hole = currentHole {
+                let green = CLLocationCoordinate2D(latitude: hole.greenLat,
+                                                   longitude: hole.greenLon)
+                // Target → green (yellow)
+                MapPolyline(coordinates: [target, green])
+                    .stroke(.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+
+                Annotation("", coordinate: midpoint(target, green), anchor: .center) {
+                    Text("\(distYards(target, green)) yds")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.yellow)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.7), in: Capsule())
                 }
 
-                // Shot target lines + markers
-                if let target = shotTarget, let hole = currentHole {
-                    let green = CLLocationCoordinate2D(latitude: hole.greenLat,
-                                                       longitude: hole.greenLon)
-                    // Target → green (yellow)
-                    MapPolyline(coordinates: [target, green])
-                        .stroke(.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                // User → target (white), if GPS available
+                if let loc = location {
+                    let userCoord = loc.coordinate
+                    MapPolyline(coordinates: [userCoord, target])
+                        .stroke(.white, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
 
-                    Annotation("", coordinate: midpoint(target, green), anchor: .center) {
-                        Text("\(distYards(target, green)) yds")
+                    Annotation("", coordinate: midpoint(userCoord, target), anchor: .center) {
+                        Text("\(distYards(userCoord, target)) yds")
                             .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 2)
                             .background(.black.opacity(0.7), in: Capsule())
                     }
-
-                    // User → target (white), if GPS available
-                    if let loc = location {
-                        let userCoord = loc.coordinate
-                        MapPolyline(coordinates: [userCoord, target])
-                            .stroke(.white, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
-
-                        Annotation("", coordinate: midpoint(userCoord, target), anchor: .center) {
-                            Text("\(distYards(userCoord, target)) yds")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 2)
-                                .background(.black.opacity(0.7), in: Capsule())
-                        }
-                    }
-
-                    // Shot target marker
-                    Annotation("", coordinate: target, anchor: .center) {
-                        Circle()
-                            .fill(.white.opacity(0.9))
-                            .frame(width: 10, height: 10)
-                            .overlay(Circle().strokeBorder(.blue, lineWidth: 2))
-                    }
-
-                    // Green pin
-                    Annotation("", coordinate: green, anchor: .center) {
-                        Circle()
-                            .fill(.green)
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                    }
                 }
 
-                UserAnnotation()
-            }
-            .mapStyle(.hybrid(elevation: .flat))
-            .mapControls { }
-            .onTapGesture { point in
-                if let coord = proxy.convert(point, from: .local) {
-                    shotTarget = coord
+                // Shot target marker
+                Annotation("", coordinate: target, anchor: .center) {
+                    Circle()
+                        .fill(.white.opacity(0.9))
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().strokeBorder(.blue, lineWidth: 2))
+                }
+
+                // Green pin
+                Annotation("", coordinate: green, anchor: .center) {
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 8, height: 8)
+                        .overlay(Circle().stroke(.white, lineWidth: 1.5))
                 }
             }
+
+            UserAnnotation()
         }
+        .mapStyle(.hybrid(elevation: .flat))
+        .mapControls { }
     }
 
     // MARK: - Near mode: front / middle / back
