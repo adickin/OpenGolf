@@ -33,6 +33,26 @@ final class RoundSession {
 
     var autoAdvanceEnabled: Bool = true
 
+    // MARK: - Debug GPS override (DEBUG builds only)
+
+#if DEBUG
+    /// Override the player's real GPS position for testing without hardware.
+    /// Set to nil to revert to real GPS. Immediately re-evaluates distance.
+    var debugFakeLocation: CLLocation? {
+        didSet { updateDistance() }
+    }
+#endif
+
+    /// The location used for all distance calculations.
+    /// In DEBUG builds, `debugFakeLocation` takes priority when set.
+    var effectiveLocation: CLLocation? {
+#if DEBUG
+        return debugFakeLocation ?? currentLocation
+#else
+        return currentLocation
+#endif
+    }
+
     // MARK: - Private
 
     private var locationTask: Task<Void, Never>?
@@ -161,7 +181,7 @@ final class RoundSession {
     }
 
     private func updateDistance() {
-        guard let location = currentLocation, let hole = currentHole else {
+        guard let location = effectiveLocation, let hole = currentHole else {
             distanceToGreenMetres = nil
             return
         }

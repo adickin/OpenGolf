@@ -16,6 +16,10 @@ struct ActiveRoundMapView: View {
     @State private var position: MapCameraPosition
     @State private var shotTarget: CLLocationCoordinate2D?
 
+#if DEBUG
+    @State private var debugGPSMode = false
+#endif
+
     init(session: RoundSession) {
         self.session = session
         _position = State(initialValue: Self.initialPosition(for: session))
@@ -30,14 +34,30 @@ struct ActiveRoundMapView: View {
                 currentHoleContent
                 shotPlanningContent
                 UserAnnotation()
+#if DEBUG
+                debugGPSAnnotation
+#endif
             }
             .mapStyle(.hybrid(elevation: .flat))
             .mapControls { }
             .onTapGesture { screenPoint in
-                if let coord = proxy.convert(screenPoint, from: .local) {
-                    shotTarget = coord
+                guard let coord = proxy.convert(screenPoint, from: .local) else { return }
+#if DEBUG
+                if debugGPSMode {
+                    session.debugFakeLocation = CLLocation(latitude: coord.latitude,
+                                                           longitude: coord.longitude)
+                    return
                 }
+#endif
+                shotTarget = coord
             }
+#if DEBUG
+            .overlay(alignment: .topTrailing) {
+                debugGPSButton
+                    .padding(.top, 52)
+                    .padding(.trailing, 8)
+            }
+#endif
         }
         .onChange(of: session.currentHole?.osmWayId) { _, _ in
             focusOnCurrentHole()
@@ -139,7 +159,8 @@ struct ActiveRoundMapView: View {
         let t2gYds = distanceYards(from: target, to: green)
         let targetMid = midpoint(target, green)
 
-        if let userLoc = session.currentLocation {
+        // Use effectiveLocation so the debug fake GPS shows correct shot-plan lines
+        if let userLoc = session.effectiveLocation {
             let userCoord = userLoc.coordinate
             return ShotPlanData(
                 target: target,
@@ -161,6 +182,54 @@ struct ActiveRoundMapView: View {
             userToTargetYards: nil
         )
     }
+
+#if DEBUG
+    // MARK: - Debug GPS overlay
+
+    @MapContentBuilder
+    private var debugGPSAnnotation: some MapContent {
+        if let loc = session.debugFakeLocation {
+            Annotation("", coordinate: loc.coordinate, anchor: .center) {
+                ZStack {
+                    Circle().fill(.red.opacity(0.25)).frame(width: 28, height: 28)
+                    Circle().fill(.red).frame(width: 12, height: 12)
+                        .overlay(Circle().stroke(.white, lineWidth: 2))
+                    Text("GPS")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(.white)
+                        .offset(y: 12)
+                }
+            }
+        }
+    }
+
+    private var debugGPSButton: some View {
+        Button {
+            if debugGPSMode {
+                // Second tap on button: exit debug mode + clear fake location
+                debugGPSMode = false
+                session.debugFakeLocation = nil
+            } else {
+                debugGPSMode = true
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: debugGPSMode ? "location.fill" : "location.slash")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(debugGPSMode ? "Tap map…" : "Fake GPS")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(debugGPSMode ? .black : .white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(debugGPSMode ? Color.yellow : Color.black.opacity(0.6),
+                        in: Capsule())
+            .overlay(Capsule().stroke(debugGPSMode ? Color.orange : Color.white.opacity(0.3),
+                                      lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+#endif
 
     @MapContentBuilder
     private var shotPlanningContent: some MapContent {

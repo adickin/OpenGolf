@@ -98,11 +98,14 @@ struct DistanceView: View {
 
     private var fullScreenMapLayout: some View {
         MapReader { proxy in
-            holeMapView                         // Map with no tap gesture
+            holeMapView
                 .ignoresSafeArea()
-                // Layer 1 — full-screen transparent tap catcher (shot planning)
+                // Layer 1 — transparent tap catcher for shot planning.
+                // .ignoresSafeArea() so its coordinate space exactly matches the
+                // map (otherwise the tap point is offset by the safe-area inset).
                 .overlay {
                     Color.clear
+                        .ignoresSafeArea()
                         .contentShape(Rectangle())
                         .onTapGesture { point in
                             if let coord = proxy.convert(point, from: .local) {
@@ -110,23 +113,28 @@ struct DistanceView: View {
                             }
                         }
                 }
-                // Layer 2 — hole info (top-left), ABOVE tap catcher
+                // Layer 2 — hole info chip (top-left), above tap catcher
                 .overlay(alignment: .topLeading) {
                     mapHoleInfo
                         .padding(.leading, 8)
                         .padding(.top, 4)
                 }
-                // Layer 3 — back button (bottom-left), wins gestures over all lower layers
-                .overlay(alignment: .bottomLeading) {
-                    mapBackButton
-                        .padding(.leading, 2)
-                        .padding(.bottom, 2)
-                }
-                // Layer 4 — next/finish button (bottom-right), wins gestures over all lower layers
-                .overlay(alignment: .bottomTrailing) {
-                    mapNextButton
-                        .padding(.trailing, 2)
-                        .padding(.bottom, 2)
+                // Layer 3 — back + next buttons pinned to the physical screen bottom.
+                // A VStack with Spacer() + .ignoresSafeArea() on the outer container
+                // fills from physical edge to physical edge, so the HStack lands at
+                // the true bottom of the display, not the safe-area boundary.
+                // Spacer has no hit area → taps in the middle still fall through to Layer 1.
+                .overlay {
+                    VStack(spacing: 0) {
+                        Spacer()
+                        HStack(alignment: .bottom) {
+                            mapBackButton.padding(.leading, 4)
+                            Spacer()
+                            mapNextButton.padding(.trailing, 4)
+                        }
+                        .padding(.bottom, 4)
+                    }
+                    .ignoresSafeArea()
                 }
         }
     }
@@ -283,7 +291,8 @@ struct DistanceView: View {
             UserAnnotation()
         }
         .mapStyle(.hybrid(elevation: .flat))
-        .mapControls { }
+        // No .mapControls {} — letting watchOS default controls stay active
+        // so the Digital Crown can zoom the map.
     }
 
     // MARK: - Near mode: front / middle / back
