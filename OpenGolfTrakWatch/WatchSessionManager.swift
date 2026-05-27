@@ -1,5 +1,6 @@
 import Foundation
 import WatchConnectivity
+import CoreLocation
 
 /// Manages the WatchConnectivity session on the Watch side.
 ///
@@ -15,6 +16,12 @@ final class WatchSessionManager: NSObject, ObservableObject {
     @Published var isReachable: Bool = false
     /// The hole ref that is currently active — kept in sync with iPhone.
     @Published var currentHoleRef: Int?
+
+#if DEBUG
+    /// Fake GPS position pushed from the iPhone debug menu.
+    /// When set, DistanceView uses this instead of real Watch GPS.
+    @Published var debugFakeLocation: CLLocation?
+#endif
 
     // MARK: - Callbacks
 
@@ -96,6 +103,17 @@ extension WatchSessionManager: WCSessionDelegate {
                 self.currentHoleRef = ref
                 self.onHoleChanged?(ref)
             }
+
+#if DEBUG
+        case "debugGPS":
+            if let lat = message["lat"] as? Double,
+               let lon = message["lon"] as? Double {
+                let loc = CLLocation(latitude: lat, longitude: lon)
+                Task { @MainActor in self.debugFakeLocation = loc }
+            } else {
+                Task { @MainActor in self.debugFakeLocation = nil }
+            }
+#endif
 
         default:
             break

@@ -84,6 +84,12 @@ struct ActiveRoundView: View {
             phoneSession.onScoreReceived = nil
             phoneSession.onHoleChanged = nil
         }
+#if DEBUG
+        // Mirror the debug fake GPS position to the Watch in real time.
+        .onChange(of: session.debugFakeLocation) { _, newLoc in
+            phoneSession.sendDebugLocation(newLoc?.coordinate)
+        }
+#endif
     }
 
     // MARK: - Top bar

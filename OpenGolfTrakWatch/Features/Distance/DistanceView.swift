@@ -63,8 +63,19 @@ struct DistanceView: View {
             }
         }
         .onReceive(locationManager.locationPublisher) { loc in
+#if DEBUG
+            // Ignore real GPS while a debug fake location is active
+            guard connectivity.debugFakeLocation == nil else { return }
+#endif
             location = loc
         }
+#if DEBUG
+        .onChange(of: connectivity.debugFakeLocation) { _, fakeLoc in
+            // Apply incoming fake location immediately (sent from iPhone debug menu)
+            if let fakeLoc { location = fakeLoc }
+            // When cleared (nil), the next real GPS reading will repopulate location
+        }
+#endif
         .onChange(of: currentHoleRef) { _, newRef in
             guard let newRef else { return }
             syncToHoleRef(newRef)

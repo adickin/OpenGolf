@@ -1,5 +1,6 @@
 import Foundation
 import WatchConnectivity
+import CoreLocation
 import Observation
 
 /// Manages the WatchConnectivity session on the iPhone side.
@@ -49,6 +50,24 @@ final class PhoneSessionManager: NSObject {
             WCSession.default.transferUserInfo(message)
         }
     }
+
+    // MARK: - Debug GPS (DEBUG builds only)
+
+#if DEBUG
+    /// Sends a fake GPS coordinate to the Watch so it can mirror the debug position.
+    /// Pass `nil` to clear the fake location on the Watch.
+    func sendDebugLocation(_ coordinate: CLLocationCoordinate2D?) {
+        guard WCSession.default.isReachable else { return }
+        var message: [String: Any] = ["type": "debugGPS"]
+        if let coord = coordinate {
+            message["lat"] = coord.latitude
+            message["lon"] = coord.longitude
+        }
+        WCSession.default.sendMessage(message, replyHandler: nil) { error in
+            print("[PhoneSessionManager] sendDebugLocation error: \(error)")
+        }
+    }
+#endif
 
     // MARK: - Send hole change to Watch
 
