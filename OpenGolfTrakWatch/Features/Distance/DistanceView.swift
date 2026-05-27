@@ -84,6 +84,9 @@ struct DistanceView: View {
             resetShotTarget()
             focusMapOnCurrentHole()
         }
+        .onChange(of: isNearGreen) { _, near in
+            if near { focusMapOnGreen() } else { focusMapOnCurrentHole() }
+        }
         .onAppear {
             locationManager.start()
             if let ref = currentHoleRef { syncToHoleRef(ref) }
@@ -199,37 +202,78 @@ struct DistanceView: View {
         .contentShape(Capsule())
     }
 
-    // MARK: - Near-green layout
+    // MARK: - Near-green layout (map zoomed to green with coloured distance lines)
+    //
+    // Flag colour convention used on most courses:
+    //   Yellow  = front of green
+    //   White   = middle / pin position
+    //   Red     = back of green
 
     private var nearGreenLayout: some View {
-        VStack(spacing: 0) {
-            holeHeader
-                .padding(.horizontal, 8)
-                .padding(.top, 4)
-            greenDistancesView
-            bottomBar
-                .padding(.horizontal, 8)
-                .padding(.bottom, 4)
+        Map(position: $mapPosition) {
+            // Green polygon (mint fill)
+            if let hole = currentHole, hole.greenPolygonLats.count >= 3 {
+                let coords = zip(hole.greenPolygonLats, hole.greenPolygonLons)
+                    .map { CLLocationCoordinate2D(latitude: $0, longitude: $1) }
+                MapPolygon(coordinates: coords)
+                    .foregroundStyle(Color.mint.opacity(0.35))
+                    .stroke(Color.mint, lineWidth: 2)
+            }
+
+            // Front / middle / back lines across the green
+            if let ld = greenLineData {
+                // Front — yellow flag
+                MapPolyline(coordinates: [ld.front.start, ld.front.end])
+                    .stroke(.yellow, style: StrokeStyle(lineWidth: 3))
+                Annotation("", coordinate: ld.front.labelCoord, anchor: .center) {
+                    Text("\(ld.front.yards) yds")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.yellow)
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(.black.opacity(0.75), in: Capsule())
+                }
+
+                // Middle — white flag
+                MapPolyline(coordinates: [ld.middle.start, ld.middle.end])
+                    .stroke(.white, style: StrokeStyle(lineWidth: 3))
+                Annotation("", coordinate: ld.middle.labelCoord, anchor: .center) {
+                    Text("\(ld.middle.yards) yds")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(.black.opacity(0.75), in: Capsule())
+                }
+
+                // Back — red flag
+                MapPolyline(coordinates: [ld.back.start, ld.back.end])
+                    .stroke(.red, style: StrokeStyle(lineWidth: 3))
+                Annotation("", coordinate: ld.back.labelCoord, anchor: .center) {
+                    Text("\(ld.back.yards) yds")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(.black.opacity(0.75), in: Capsule())
+                }
+            }
+
+            UserAnnotation()
         }
-    }
-
-    // MARK: - Hole header
-
-    private var holeHeader: some View {
-        HStack {
-            Text("Hole \(currentHole.map { String($0.ref) } ?? "–")")
-                .font(.caption.bold())
-            Spacer()
-            if let par = currentHole?.par {
-                Text("Par \(par)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+        .mapStyle(.hybrid(elevation: .flat))
+        .ignoresSafeArea()
+        .overlay(alignment: .topLeading) {
+            mapHoleInfo.padding(.leading, 8).padding(.top, 4)
+        }
+        .overlay {
+            VStack(spacing: 0) {
+                Spacer()
+                HStack(alignment: .bottom) {
+                    mapBackButton.padding(.leading, 4)
+                    Spacer()
+                    mapNextButton.padding(.trailing, 4)
+                }
+                .padding(.bottom, 4)
             }
-            if let hcp = currentHole?.handicap {
-                Text("HCP \(hcp)")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
+            .ignoresSafeArea()
         }
     }
 
@@ -306,116 +350,73 @@ struct DistanceView: View {
         // so the Digital Crown can zoom the map.
     }
 
-    // MARK: - Near mode: front / middle / back
+    // MARK: - Green line data (near-green map overlays)
 
-    private var greenDistancesView: some View {
-        VStack(spacing: 6) {
-            Spacer()
-
-            if let loc = location, let hole = currentHole {
-                let (front, middle, back) = greenDistances(from: loc, hole: hole)
-
-                HStack(alignment: .bottom, spacing: 0) {
-                    greenDistanceCell(label: "Front", yards: front, color: .secondary)
-                    Spacer()
-                    greenDistanceCell(label: "Middle", yards: middle, color: .primary)
-                    Spacer()
-                    greenDistanceCell(label: "Back", yards: back, color: .secondary)
-                }
-                .padding(.horizontal, 8)
-
-                // Visual line across the green
-                greenLines(front: front, middle: middle, back: back)
-                    .padding(.horizontal, 8)
-            } else {
-                ProgressView()
-            }
-
-            Spacer()
+    private struct GreenLineData {
+        struct GreenLine {
+            let start: CLLocationCoordinate2D
+            let end: CLLocationCoordinate2D
+            let labelCoord: CLLocationCoordinate2D   // off to one side of the line
+            let yards: Int
         }
+        let front: GreenLine
+        let middle: GreenLine
+        let back: GreenLine
     }
 
-    private func greenDistanceCell(label: String, yards: Int, color: Color) -> some View {
-        VStack(spacing: 1) {
-            Text("\(yards)")
-                .font(.system(size: 28, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(color)
-            Text(label)
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
+    /// Builds the three coloured lines (front/middle/back) drawn across the green.
+    /// Lines are perpendicular to the player-to-green-centre approach bearing.
+    private var greenLineData: GreenLineData? {
+        guard let loc = location, let hole = currentHole else { return nil }
+
+        let greenCenter    = CLLocationCoordinate2D(latitude: hole.greenLat, longitude: hole.greenLon)
+        let greenCenterLoc = CLLocation(latitude: hole.greenLat, longitude: hole.greenLon)
+        let polyLocs       = zip(hole.greenPolygonLats, hole.greenPolygonLons)
+                               .map { CLLocation(latitude: $0, longitude: $1) }
+
+        // Approach bearing (player → green centre) and its perpendicular
+        let approachBrng = bearing(from: loc.coordinate, to: greenCenter)
+        let perpBrng     = (approachBrng + 90).truncatingRemainder(dividingBy: 360)
+
+        let middleYds = Int((loc.distance(from: greenCenterLoc) * 1.09361).rounded())
+
+        let frontCoord, backCoord: CLLocationCoordinate2D
+        let frontYds, backYds: Int
+        let halfLen: Double   // metres — half-width of each line
+
+        if polyLocs.count >= 3 {
+            let sorted = polyLocs.sorted { loc.distance(from: $0) < loc.distance(from: $1) }
+            frontCoord = sorted.first!.coordinate
+            backCoord  = sorted.last!.coordinate
+            frontYds   = Int((loc.distance(from: sorted.first!) * 1.09361).rounded())
+            backYds    = Int((loc.distance(from: sorted.last!)  * 1.09361).rounded())
+            // Lines span slightly wider than the front-to-centre depth of the green
+            halfLen    = max(greenCenterLoc.distance(from: sorted.first!) * 2.0, 8)
+        } else {
+            let oppBrng = (approachBrng + 180).truncatingRemainder(dividingBy: 360)
+            frontCoord  = offsetCoord(from: greenCenter, bearing: oppBrng, metres: 9)
+            backCoord   = offsetCoord(from: greenCenter, bearing: approachBrng, metres: 9)
+            frontYds    = max(0, middleYds - 5)
+            backYds     = middleYds + 5
+            halfLen     = 10
         }
-    }
 
-    private func greenLines(front: Int, middle: Int, back: Int) -> some View {
-        // Three vertical tick marks representing front, mid, back of green
-        GeometryReader { geo in
-            let w = geo.size.width
-            let total = Double(max(back - front, 1))
-            let midX  = w * CGFloat((Double(middle - front)) / total)
-
-            ZStack(alignment: .leading) {
-                // Base line
-                Rectangle()
-                    .fill(Color.green.opacity(0.4))
-                    .frame(height: 3)
-                    .cornerRadius(1.5)
-
-                // Front tick
-                tickMark(at: 0, in: w, color: .secondary)
-                // Mid tick (larger)
-                tickMark(at: midX, in: w, color: .green, height: 10)
-                // Back tick
-                tickMark(at: w, in: w, color: .secondary)
-            }
+        func makeLine(at coord: CLLocationCoordinate2D, yds: Int) -> GreenLineData.GreenLine {
+            let s   = offsetCoord(from: coord, bearing: perpBrng,
+                                  metres: halfLen)
+            let e   = offsetCoord(from: coord,
+                                  bearing: (perpBrng + 180).truncatingRemainder(dividingBy: 360),
+                                  metres: halfLen)
+            // Label sits just beyond the right end of the line
+            let lbl = offsetCoord(from: s, bearing: perpBrng, metres: 5)
+            return GreenLineData.GreenLine(start: s, end: e, labelCoord: lbl, yards: yds)
         }
-        .frame(height: 12)
-    }
 
-    private func tickMark(at x: CGFloat, in _: CGFloat,
-                           color: Color, height: CGFloat = 7) -> some View {
-        Rectangle()
-            .fill(color)
-            .frame(width: 2, height: height)
-            .offset(x: x - 1)
-    }
-
-    // MARK: - Bottom bar
-
-    private var bottomBar: some View {
-        HStack {
-            // Prev
-            Button {
-                if currentHoleIndex > 0 { currentHoleIndex -= 1 }
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(currentHoleIndex > 0 ? .primary : .tertiary)
-            .disabled(currentHoleIndex == 0)
-
-            Spacer()
-
-            // Next — shows score entry first
-            Button {
-                showScoreEntry = true
-            } label: {
-                HStack(spacing: 3) {
-                    Text(currentHoleIndex == payload.holes.count - 1 ? "Finish" : "Next")
-                        .font(.caption.bold())
-                    Image(systemName: currentHoleIndex == payload.holes.count - 1
-                          ? "flag.checkered" : "chevron.right")
-                        .font(.system(size: 10, weight: .bold))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.blue, in: Capsule())
-                .foregroundStyle(.white)
-            }
-            .buttonStyle(.plain)
-        }
+        return GreenLineData(
+            front:  makeLine(at: frontCoord,  yds: frontYds),
+            middle: makeLine(at: greenCenter, yds: middleYds),
+            back:   makeLine(at: backCoord,   yds: backYds)
+        )
     }
 
     // MARK: - Actions
@@ -485,26 +486,36 @@ struct DistanceView: View {
         }
     }
 
-    // MARK: - Green distances
+    // MARK: - Camera
 
-    /// Returns (front, middle, back) yard distances from the user's location.
-    private func greenDistances(from location: CLLocation,
-                                 hole: HolePayload) -> (Int, Int, Int) {
-        let greenLoc = CLLocation(latitude: hole.greenLat, longitude: hole.greenLon)
-        let middleYards = Int((location.distance(from: greenLoc) * 1.09361).rounded())
-
-        let polyCoords = zip(hole.greenPolygonLats, hole.greenPolygonLons)
-            .map { CLLocation(latitude: $0, longitude: $1) }
-
-        if polyCoords.count >= 3 {
-            // Sort polygon points by distance from user
-            let sorted = polyCoords.sorted { location.distance(from: $0) < location.distance(from: $1) }
-            let frontYards = Int((location.distance(from: sorted.first!) * 1.09361).rounded())
-            let backYards  = Int((location.distance(from: sorted.last!)  * 1.09361).rounded())
-            return (frontYards, middleYards, backYards)
+    private func focusMapOnGreen() {
+        guard let hole = currentHole else { return }
+        let poly = zip(hole.greenPolygonLats, hole.greenPolygonLons)
+            .map { CLLocationCoordinate2D(latitude: $0, longitude: $1) }
+        if poly.count >= 3 {
+            let lats = poly.map(\.latitude)
+            let lons = poly.map(\.longitude)
+            let centre = CLLocationCoordinate2D(
+                latitude:  (lats.min()! + lats.max()!) / 2,
+                longitude: (lons.min()! + lons.max()!) / 2
+            )
+            withAnimation(.easeInOut(duration: 0.4)) {
+                mapPosition = .region(MKCoordinateRegion(
+                    center: centre,
+                    span: MKCoordinateSpan(
+                        latitudeDelta:  max((lats.max()! - lats.min()!) * 4.5, 0.0005),
+                        longitudeDelta: max((lons.max()! - lons.min()!) * 4.5, 0.0005)
+                    )
+                ))
+            }
         } else {
-            // Estimate: ± 5 yards without polygon data
-            return (max(0, middleYards - 5), middleYards, middleYards + 5)
+            withAnimation(.easeInOut(duration: 0.4)) {
+                mapPosition = .camera(MapCamera(
+                    centerCoordinate: CLLocationCoordinate2D(latitude: hole.greenLat,
+                                                              longitude: hole.greenLon),
+                    distance: 80
+                ))
+            }
         }
     }
 
@@ -512,10 +523,8 @@ struct DistanceView: View {
 
     private func midpoint(_ a: CLLocationCoordinate2D,
                            _ b: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
-        CLLocationCoordinate2D(
-            latitude:  (a.latitude  + b.latitude)  / 2,
-            longitude: (a.longitude + b.longitude) / 2
-        )
+        CLLocationCoordinate2D(latitude:  (a.latitude  + b.latitude)  / 2,
+                               longitude: (a.longitude + b.longitude) / 2)
     }
 
     private func distYards(_ a: CLLocationCoordinate2D,
@@ -523,5 +532,30 @@ struct DistanceView: View {
         let locA = CLLocation(latitude: a.latitude, longitude: a.longitude)
         let locB = CLLocation(latitude: b.latitude, longitude: b.longitude)
         return Int((locA.distance(from: locB) * 1.09361).rounded())
+    }
+
+    /// Compass bearing in degrees (0–360) from coordinate `a` to `b`.
+    private func bearing(from a: CLLocationCoordinate2D,
+                          to b: CLLocationCoordinate2D) -> Double {
+        let lat1 = a.latitude  * .pi / 180
+        let lat2 = b.latitude  * .pi / 180
+        let dLon = (b.longitude - a.longitude) * .pi / 180
+        let y = sin(dLon) * cos(lat2)
+        let x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
+        return (atan2(y, x) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
+    }
+
+    /// Returns a coordinate offset from `c` by `metres` along `bearing` degrees.
+    private func offsetCoord(from c: CLLocationCoordinate2D,
+                              bearing deg: Double,
+                              metres: Double) -> CLLocationCoordinate2D {
+        let R    = 6_371_000.0
+        let d    = metres / R
+        let brng = deg * .pi / 180
+        let φ1   = c.latitude  * .pi / 180
+        let λ1   = c.longitude * .pi / 180
+        let φ2   = asin(sin(φ1) * cos(d) + cos(φ1) * sin(d) * cos(brng))
+        let λ2   = λ1 + atan2(sin(brng) * sin(d) * cos(φ1), cos(d) - sin(φ1) * sin(φ2))
+        return CLLocationCoordinate2D(latitude: φ2 * 180 / .pi, longitude: λ2 * 180 / .pi)
     }
 }

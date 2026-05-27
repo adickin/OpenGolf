@@ -9,6 +9,7 @@ struct ActiveRoundView: View {
 
     @State private var showFinishConfirmation = false
     @State private var showScorecard = false
+    @State private var debugGPSMode = false   // only wired to UI in DEBUG builds
     @State private var useYards = true
     /// Stroke count from the inline picker — defaults to par, pre-filled from saved score.
     @State private var pendingStrokes: Int = 4
@@ -18,13 +19,22 @@ struct ActiveRoundView: View {
 
     var body: some View {
         ZStack {
-            ActiveRoundMapView(session: session)
+            ActiveRoundMapView(session: session, debugGPSMode: $debugGPSMode)
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
                 topBar
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
+#if DEBUG
+                // Debug GPS button sits flush-right, just below the top bar
+                HStack {
+                    Spacer()
+                    debugGPSButton
+                        .padding(.trailing, 12)
+                        .padding(.top, 6)
+                }
+#endif
                 Spacer()
                 bottomCard
                     .padding(.horizontal, 12)
@@ -54,14 +64,23 @@ struct ActiveRoundView: View {
             }
         }
         .confirmationDialog(
-            "Finish Round?",
+            hasUnscoredHoles ? "Incomplete Round" : "Finish Round?",
             isPresented: $showFinishConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Finish Round", role: .destructive) { finishRound() }
+            if hasUnscoredHoles {
+                Button("Save Partial Round") { finishRound() }
+                Button("Discard Round", role: .destructive) { discardRound() }
+            } else {
+                Button("Finish Round") { finishRound() }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Your scorecard will be saved to history.")
+            if hasUnscoredHoles {
+                Text("You haven't entered scores for all holes. Save what you have, or discard the round entirely?")
+            } else {
+                Text("Your scorecard will be saved to history.")
+            }
         }
         // Reset picker when hole changes
         .onChange(of: session.currentHole?.osmWayId) { _, _ in
@@ -274,6 +293,68 @@ struct ActiveRoundView: View {
         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
     }
 
+    // MARK: - Debug GPS button (DEBUG only)
+
+#if DEBUG
+    /// Three-state button: idle → waiting for tap → fake GPS active (with clear)
+    private var debugGPSButton: some View {
+        let hasFake = session.debugFakeLocation != nil
+        return HStack(spacing: 0) {
+            if debugGPSMode {
+                Button { debugGPSMode = false } label: {
+                    Label("Tap map…", systemImage: "location.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+                .background(Color.yellow, in: Capsule())
+
+            } else if hasFake {
+                Button { debugGPSMode = true } label: {
+                    HStack(spacing: 5) {
+                        Circle().fill(.red).frame(width: 7, height: 7)
+                        Text("Fake GPS")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.leading, 8).padding(.trailing, 4).padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+
+                Button { session.debugFakeLocation = nil; debugGPSMode = false } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(.trailing, 7).padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+
+            } else {
+                Button { debugGPSMode = true } label: {
+                    Label("Fake GPS", systemImage: "location.slash")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .background(
+            debugGPSMode ? Color.yellow :
+            hasFake      ? Color.red.opacity(0.8) :
+                           Color.black.opacity(0.55),
+            in: Capsule()
+        )
+        .overlay(Capsule().stroke(
+            debugGPSMode ? Color.orange :
+            hasFake      ? Color.red :
+                           Color.white.opacity(0.25),
+            lineWidth: 1
+        ))
+    }
+#endif
+
     // MARK: - Helpers
 
     private var canGoPrevious: Bool {
@@ -356,8 +437,26 @@ struct ActiveRoundView: View {
         }
     }
 
+    private var hasUnscoredHoles: Bool {
+        guard let round = session.round,
+              let course = round.course else { return false }
+        return round.scores.count < course.sortedHoles.count
+    }
+
     private func finishRound() {
         session.finishRound()
+        try? context.save()
+    }
+
+    private func discardRound() {
+        // Delete all scores then mark finished so the summary is skipped
+        if let round = session.round {
+            for score in round.scores { context.delete(score) }
+            round.scores.removeAll()
+        }
+        session.finishRound()
+        // Immediately reset so the round summary isn't shown
+        session.reset()
         try? context.save()
     }
 

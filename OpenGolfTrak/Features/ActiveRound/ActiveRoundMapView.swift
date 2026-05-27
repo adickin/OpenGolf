@@ -16,12 +16,13 @@ struct ActiveRoundMapView: View {
     @State private var position: MapCameraPosition
     @State private var shotTarget: CLLocationCoordinate2D?
 
-#if DEBUG
-    @State private var debugGPSMode = false
-#endif
+    // debugGPSMode is always present so the init signature doesn't change between
+    // DEBUG and RELEASE builds. In release it's .constant(false) and never read.
+    var debugGPSMode: Binding<Bool>
 
-    init(session: RoundSession) {
+    init(session: RoundSession, debugGPSMode: Binding<Bool> = .constant(false)) {
         self.session = session
+        self.debugGPSMode = debugGPSMode
         _position = State(initialValue: Self.initialPosition(for: session))
     }
 
@@ -43,23 +44,16 @@ struct ActiveRoundMapView: View {
             .onTapGesture { screenPoint in
                 guard let coord = proxy.convert(screenPoint, from: .local) else { return }
 #if DEBUG
-                if debugGPSMode {
-                    // One-shot: set fake GPS then immediately return to shot-planning mode
+                if debugGPSMode.wrappedValue {
+                    // One-shot: place fake GPS pin then return to normal shot-planning
                     session.debugFakeLocation = CLLocation(latitude: coord.latitude,
                                                            longitude: coord.longitude)
-                    debugGPSMode = false
+                    debugGPSMode.wrappedValue = false
                     return
                 }
 #endif
                 shotTarget = coord
             }
-#if DEBUG
-            .overlay(alignment: .topTrailing) {
-                debugGPSButton
-                    .padding(.top, 52)
-                    .padding(.trailing, 8)
-            }
-#endif
         }
         .onChange(of: session.currentHole?.osmWayId) { _, _ in
             focusOnCurrentHole()
@@ -205,87 +199,7 @@ struct ActiveRoundMapView: View {
         }
     }
 
-    private var debugGPSButton: some View {
-        // Three states:
-        //  1. No fake GPS, not in mode  → "Fake GPS" dark capsule
-        //  2. In mode, waiting for tap  → "Tap map…" yellow capsule (tap = cancel)
-        //  3. Fake GPS is set           → "🔴 GPS" red capsule + X to clear
-        let hasFake = session.debugFakeLocation != nil
-
-        return HStack(spacing: 4) {
-            if debugGPSMode {
-                // State 2 — waiting for map tap; tapping button cancels
-                Button { debugGPSMode = false } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "location.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text("Tap map…")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.yellow, in: Capsule())
-                    .overlay(Capsule().stroke(Color.orange, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-
-            } else if hasFake {
-                // State 3 — fake GPS active; tap main area to re-enter pick mode,
-                //           tap X to clear entirely
-                Button { debugGPSMode = true } label: {
-                    HStack(spacing: 4) {
-                        Circle().fill(.red).frame(width: 7, height: 7)
-                        Text("Fake GPS")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.leading, 8)
-                    .padding(.trailing, 2)
-                    .padding(.vertical, 5)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    session.debugFakeLocation = nil
-                    debugGPSMode = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .padding(.trailing, 6)
-                        .padding(.vertical, 5)
-                }
-                .buttonStyle(.plain)
-            } else {
-                // State 1 — no fake GPS
-                Button { debugGPSMode = true } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "location.slash")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text("Fake GPS")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .background(
-            debugGPSMode ? Color.yellow :
-            hasFake      ? Color.red.opacity(0.75) :
-                           Color.black.opacity(0.6),
-            in: Capsule()
-        )
-        .overlay(Capsule().stroke(
-            debugGPSMode ? Color.orange :
-            hasFake      ? Color.red :
-                           Color.white.opacity(0.3),
-            lineWidth: 1
-        ))
-    }
+    // debugGPSButton is now rendered by ActiveRoundView, below the top bar.
 #endif
 
     @MapContentBuilder
