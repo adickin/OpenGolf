@@ -43,6 +43,14 @@ struct CourseRowView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            let refs = course.sortedHoles.map(\.ref).sorted()
+            let isPlayable = !refs.isEmpty && refs == Array(1...refs.count)
+            if !isPlayable {
+                Label(refs.isEmpty ? "No hole data" : "Incomplete holes",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
         .padding(.vertical, 4)
     }

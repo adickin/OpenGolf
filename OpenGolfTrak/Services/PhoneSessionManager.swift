@@ -21,6 +21,9 @@ final class PhoneSessionManager: NSObject {
     /// Called on the main actor when the Watch changes hole.
     var onHoleChanged: ((Int) -> Void)?
 
+    /// Called on the main actor when the Watch signals the round is finished.
+    var onRoundFinished: (() -> Void)?
+
     // MARK: - Init
 
     override init() {
@@ -117,6 +120,9 @@ extension PhoneSessionManager: WCSessionDelegate {
             guard let ref = message["holeRef"] as? Int else { return }
             Task { @MainActor in self.onHoleChanged?(ref) }
 
+        case "roundFinish":
+            Task { @MainActor in self.onRoundFinished?() }
+
         default:
             break
         }
@@ -124,6 +130,11 @@ extension PhoneSessionManager: WCSessionDelegate {
 
     nonisolated func session(_ session: WCSession,
                              didReceiveUserInfo userInfo: [String: Any]) {
+        // Handle roundFinish delivered via transferUserInfo (offline delivery)
+        if userInfo["type"] as? String == "roundFinish" {
+            Task { @MainActor in self.onRoundFinished?() }
+            return
+        }
         guard userInfo["type"] as? String == "roundStart",
               let data    = userInfo["payload"] as? Data,
               let _       = try? JSONDecoder().decode(RoundPayload.self, from: data)

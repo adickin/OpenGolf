@@ -98,10 +98,16 @@ struct ActiveRoundView: View {
             phoneSession.onHoleChanged = { [weak session] holeRef in
                 session?.setCurrentHoleByRef(holeRef)
             }
+            // Watch finished round → finish on iOS too
+            phoneSession.onRoundFinished = { [weak session] in
+                guard let session else { return }
+                Task { @MainActor in session.finishRound() }
+            }
         }
         .onDisappear {
             phoneSession.onScoreReceived = nil
             phoneSession.onHoleChanged = nil
+            phoneSession.onRoundFinished = nil
         }
 #if DEBUG
         // Mirror the debug fake GPS position to the Watch in real time.
@@ -139,6 +145,11 @@ struct ActiveRoundView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
+                }
+                if let metres = session.distanceToGreenMetres {
+                    Text("\(Int((metres * 1.09361).rounded())) yds to pin")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
                 // Saved score badge
                 if let round = session.round,

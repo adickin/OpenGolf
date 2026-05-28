@@ -23,6 +23,7 @@ struct DistanceView: View {
     @State private var showScoreEntry = false
     @State private var shotTarget: CLLocationCoordinate2D?
     @State private var mapPosition: MapCameraPosition = .automatic
+    @State private var roundComplete = false
 
     // Near-green threshold in yards
     private let nearGreenThreshold: Double = 80
@@ -85,7 +86,17 @@ struct DistanceView: View {
             focusMapOnCurrentHole()
         }
         .onChange(of: isNearGreen) { _, near in
-            if near { focusMapOnGreen() } else { focusMapOnCurrentHole() }
+            if near {
+                focusMapOnGreen()
+                // Default target = green centre so line shows immediately
+                if let hole = currentHole {
+                    shotTarget = CLLocationCoordinate2D(latitude: hole.greenLat,
+                                                        longitude: hole.greenLon)
+                }
+            } else {
+                focusMapOnCurrentHole()
+                resetShotTarget()
+            }
         }
         .onAppear {
             locationManager.start()
@@ -98,46 +109,51 @@ struct DistanceView: View {
             locationManager.stop()
             connectivity.onHoleChanged = nil
         }
+        .fullScreenCover(isPresented: $roundComplete) {
+            VStack(spacing: 16) {
+                Text("🏌️").font(.system(size: 44))
+                Text("Round\nComplete!")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                Button("Done") {
+                    connectivity.receivedPayload = nil
+                    roundComplete = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.black)
+        }
     }
 
     // MARK: - Full-screen map layout (far from green)
-    //
-    // Gesture strategy on watchOS:
-    //   • The Map itself has NO tap gesture — native MapKit gesture recognizers
-    //     bypass SwiftUI's gesture priority system, so buttons in a ZStack/overlay
-    //     over a tap-gesture Map will never win.
-    //   • Instead we wrap everything in MapReader and add a transparent Color.clear
-    //     overlay that holds the shot-planning tap. SwiftUI routes gestures to the
-    //     highest overlay first, so buttons added in LATER overlays always win.
 
     private var fullScreenMapLayout: some View {
         MapReader { proxy in
             holeMapView
                 .ignoresSafeArea()
-                // Layer 1 — transparent tap catcher for shot planning.
-                // .ignoresSafeArea() so its coordinate space exactly matches the
-                // map (otherwise the tap point is offset by the safe-area inset).
-                .overlay {
-                    Color.clear
-                        .ignoresSafeArea()
-                        .contentShape(Rectangle())
-                        .onTapGesture { point in
-                            if let coord = proxy.convert(point, from: .local) {
+                // SpatialTapGesture on the Map itself — value.location IS in the map's
+                // local coordinate space, so proxy.convert gives the correct coordinate.
+                // .gesture() (not highPriority) lets overlay buttons still win.
+                .gesture(
+                    SpatialTapGesture()
+                        .onEnded { value in
+                            if let coord = proxy.convert(value.location, from: .local) {
                                 shotTarget = coord
                             }
                         }
+                )
+                // Hole info — VStack+Spacer+ignoresSafeArea mirrors the bottom-button
+                // fix: container fills the physical screen so content lands at true top.
+                .overlay {
+                    VStack(alignment: .leading, spacing: 0) {
+                        mapHoleInfo.padding(.leading, 8).padding(.top, 4)
+                        Spacer()
+                    }
+                    .ignoresSafeArea()
                 }
-                // Layer 2 — hole info chip (top-left), above tap catcher
-                .overlay(alignment: .topLeading) {
-                    mapHoleInfo
-                        .padding(.leading, 8)
-                        .padding(.top, 4)
-                }
-                // Layer 3 — back + next buttons pinned to the physical screen bottom.
-                // A VStack with Spacer() + .ignoresSafeArea() on the outer container
-                // fills from physical edge to physical edge, so the HStack lands at
-                // the true bottom of the display, not the safe-area boundary.
-                // Spacer has no hit area → taps in the middle still fall through to Layer 1.
+                // Back + Next at physical screen bottom (existing pattern)
                 .overlay {
                     VStack(spacing: 0) {
                         Spacer()
@@ -163,6 +179,11 @@ struct DistanceView: View {
                 Text("Par \(par)\(hcpStr)")
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.white.opacity(0.85))
+            }
+            if let d = distanceToGreenYards {
+                Text("\(Int(d.rounded())) yds")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.yellow)
             }
         }
         .shadow(color: .black.opacity(0.9), radius: 3, x: 0, y: 1)
@@ -210,70 +231,91 @@ struct DistanceView: View {
     //   Red     = back of green
 
     private var nearGreenLayout: some View {
-        Map(position: $mapPosition) {
-            // Green polygon (mint fill)
-            if let hole = currentHole, hole.greenPolygonLats.count >= 3 {
-                let coords = zip(hole.greenPolygonLats, hole.greenPolygonLons)
-                    .map { CLLocationCoordinate2D(latitude: $0, longitude: $1) }
-                MapPolygon(coordinates: coords)
-                    .foregroundStyle(Color.mint.opacity(0.35))
-                    .stroke(Color.mint, lineWidth: 2)
+        MapReader { proxy in
+            Map(position: $mapPosition) {
+                // Green polygon (mint fill)
+                if let hole = currentHole, hole.greenPolygonLats.count >= 3 {
+                    let coords = zip(hole.greenPolygonLats, hole.greenPolygonLons)
+                        .map { CLLocationCoordinate2D(latitude: $0, longitude: $1) }
+                    MapPolygon(coordinates: coords)
+                        .foregroundStyle(Color.mint.opacity(0.35))
+                        .stroke(Color.mint, lineWidth: 2)
+                }
+
+                // Front / middle / back coloured lines
+                if let ld = greenLineData {
+                    MapPolyline(coordinates: [ld.front.start, ld.front.end])
+                        .stroke(.yellow, style: StrokeStyle(lineWidth: 3))
+                    Annotation("", coordinate: ld.front.labelCoord, anchor: .center) {
+                        Text("\(ld.front.yards) yds").font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.yellow).padding(.horizontal, 3).padding(.vertical, 1)
+                            .background(.black.opacity(0.75), in: Capsule())
+                    }
+                    MapPolyline(coordinates: [ld.middle.start, ld.middle.end])
+                        .stroke(.white, style: StrokeStyle(lineWidth: 3))
+                    Annotation("", coordinate: ld.middle.labelCoord, anchor: .center) {
+                        Text("\(ld.middle.yards) yds").font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.white).padding(.horizontal, 3).padding(.vertical, 1)
+                            .background(.black.opacity(0.75), in: Capsule())
+                    }
+                    MapPolyline(coordinates: [ld.back.start, ld.back.end])
+                        .stroke(.red, style: StrokeStyle(lineWidth: 3))
+                    Annotation("", coordinate: ld.back.labelCoord, anchor: .center) {
+                        Text("\(ld.back.yards) yds").font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.red).padding(.horizontal, 3).padding(.vertical, 1)
+                            .background(.black.opacity(0.75), in: Capsule())
+                    }
+                }
+
+                // User → selected target line + distance
+                if let target = shotTarget, let loc = location {
+                    let userCoord = loc.coordinate
+                    MapPolyline(coordinates: [userCoord, target])
+                        .stroke(.white, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    Annotation("", coordinate: midpoint(userCoord, target), anchor: .center) {
+                        Text("\(distYards(userCoord, target)) yds")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3).padding(.vertical, 1)
+                            .background(.black.opacity(0.75), in: Capsule())
+                    }
+                    Annotation("", coordinate: target, anchor: .center) {
+                        Circle().fill(.white.opacity(0.9)).frame(width: 10, height: 10)
+                            .overlay(Circle().strokeBorder(.blue, lineWidth: 2))
+                    }
+                }
+
+                UserAnnotation()
             }
-
-            // Front / middle / back lines across the green
-            if let ld = greenLineData {
-                // Front — yellow flag
-                MapPolyline(coordinates: [ld.front.start, ld.front.end])
-                    .stroke(.yellow, style: StrokeStyle(lineWidth: 3))
-                Annotation("", coordinate: ld.front.labelCoord, anchor: .center) {
-                    Text("\(ld.front.yards) yds")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.yellow)
-                        .padding(.horizontal, 3).padding(.vertical, 1)
-                        .background(.black.opacity(0.75), in: Capsule())
-                }
-
-                // Middle — white flag
-                MapPolyline(coordinates: [ld.middle.start, ld.middle.end])
-                    .stroke(.white, style: StrokeStyle(lineWidth: 3))
-                Annotation("", coordinate: ld.middle.labelCoord, anchor: .center) {
-                    Text("\(ld.middle.yards) yds")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 3).padding(.vertical, 1)
-                        .background(.black.opacity(0.75), in: Capsule())
-                }
-
-                // Back — red flag
-                MapPolyline(coordinates: [ld.back.start, ld.back.end])
-                    .stroke(.red, style: StrokeStyle(lineWidth: 3))
-                Annotation("", coordinate: ld.back.labelCoord, anchor: .center) {
-                    Text("\(ld.back.yards) yds")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 3).padding(.vertical, 1)
-                        .background(.black.opacity(0.75), in: Capsule())
-                }
-            }
-
-            UserAnnotation()
-        }
-        .mapStyle(.hybrid(elevation: .flat))
-        .ignoresSafeArea()
-        .overlay(alignment: .topLeading) {
-            mapHoleInfo.padding(.leading, 8).padding(.top, 4)
-        }
-        .overlay {
-            VStack(spacing: 0) {
-                Spacer()
-                HStack(alignment: .bottom) {
-                    mapBackButton.padding(.leading, 4)
-                    Spacer()
-                    mapNextButton.padding(.trailing, 4)
-                }
-                .padding(.bottom, 4)
-            }
+            .mapStyle(.hybrid(elevation: .flat))
             .ignoresSafeArea()
+            .gesture(
+                SpatialTapGesture()
+                    .onEnded { value in
+                        if let coord = proxy.convert(value.location, from: .local) {
+                            shotTarget = coord
+                        }
+                    }
+            )
+            .overlay {
+                VStack(alignment: .leading, spacing: 0) {
+                    mapHoleInfo.padding(.leading, 8).padding(.top, 4)
+                    Spacer()
+                }
+                .ignoresSafeArea()
+            }
+            .overlay {
+                VStack(spacing: 0) {
+                    Spacer()
+                    HStack(alignment: .bottom) {
+                        mapBackButton.padding(.leading, 4)
+                        Spacer()
+                        mapNextButton.padding(.trailing, 4)
+                    }
+                    .padding(.bottom, 4)
+                }
+                .ignoresSafeArea()
+            }
         }
     }
 
@@ -425,16 +467,16 @@ struct DistanceView: View {
         guard let hole = currentHole else { return }
         // Send score to iPhone
         connectivity.sendScore(holeRef: hole.ref, strokes: strokes, putts: putts)
-        // Advance hole
+        // Advance hole or finish round
         let isLast = currentHoleIndex == payload.holes.count - 1
-        if !isLast {
+        if isLast {
+            connectivity.sendRoundFinish()
+            roundComplete = true
+        } else {
             currentHoleIndex += 1
-            // Notify iPhone of hole change
-            if let newHole = currentHole {
-                connectivity.sendHoleChange(newHole.ref)
-            }
+            if let newHole = currentHole { connectivity.sendHoleChange(newHole.ref) }
+            showScoreEntry = false
         }
-        showScoreEntry = false
     }
 
     private func syncToHoleRef(_ ref: Int) {

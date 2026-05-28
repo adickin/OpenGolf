@@ -56,6 +56,17 @@ final class WatchSessionManager: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - Send round finish to iPhone
+
+    func sendRoundFinish() {
+        let message: [String: Any] = ["type": "roundFinish"]
+        if WCSession.default.isReachable {
+            WCSession.default.sendMessage(message, replyHandler: nil) { _ in }
+        }
+        // Always queue via transferUserInfo — delivers when connection restores
+        WCSession.default.transferUserInfo(message)
+    }
+
     // MARK: - Send hole change to iPhone
 
     func sendHoleChange(_ holeRef: Int) {
