@@ -12,6 +12,11 @@ settings:
     SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: ""
     DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+    # Single source of truth for app version + build, shared by the iOS app and
+    # the embedded Watch app. The two must always match or the Watch install
+    # fails — defining them once here makes drift impossible.
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
 
 schemes:
   # Full app — iOS + embedded Watch app (requires watchOS simulator)
@@ -50,6 +55,8 @@ targets:
     info:
       path: OpenGolfTrak/Info.plist
       properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen:
           UIColorName: ""
         NSLocationWhenInUseUsageDescription: "OpenGolfTrak uses your location to find nearby courses and calculate distance to the green."
@@ -60,6 +67,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.opengolftrak.app
         SWIFT_STRICT_CONCURRENCY: complete
+        CODE_SIGN_ENTITLEMENTS: OpenGolfTrak/OpenGolfTrak.entitlements
     dependencies:
       - target: OpenGolfTrakWatch
         embed: true
@@ -75,13 +83,25 @@ targets:
     info:
       path: OpenGolfTrakWatch/Info.plist
       properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        # Required on watchOS — the Watch app refuses to sync/install an app
+        # without a display name.
+        CFBundleDisplayName: OpenGolfTrak
         WKApplication: true
         WKCompanionAppBundleIdentifier: com.opengolftrak.app
         NSLocationWhenInUseUsageDescription: "OpenGolfTrak uses your location to calculate distance to the green."
+        NSHealthShareUsageDescription: "OpenGolfTrak reads workout data to display your golf rounds."
+        NSHealthUpdateUsageDescription: "OpenGolfTrak saves your golf rounds as workouts in Health."
+        WKBackgroundModes:
+          - workout-processing
+        UIBackgroundModes:
+          - location   # keep GPS flowing while wrist is down mid-round
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.opengolftrak.app.watchkitapp
         SWIFT_STRICT_CONCURRENCY: complete
+        CODE_SIGN_ENTITLEMENTS: OpenGolfTrakWatch/OpenGolfTrakWatch.entitlements
 
   # ── Unit Tests ─────────────────────────────────────────────
   OpenGolfTrakTests:

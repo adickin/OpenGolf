@@ -15,11 +15,14 @@ final class WatchLocationManager: NSObject, CLLocationManagerDelegate {
 
     private(set) var lastLocation: CLLocation?
 
+    private let smoothingWindow = 5
+    private var locationBuffer: [CLLocation] = []
+
     override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = 5
+        manager.distanceFilter = 2  // 2 m gate; GPS noise fires this regularly anyway
     }
 
     func start() {
@@ -35,8 +38,19 @@ final class WatchLocationManager: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last else { return }
-        lastLocation = location
-        subject.send(location)
+        // Discard readings with poor accuracy (e.g. cold GPS start)
+        guard location.horizontalAccuracy > 0, location.horizontalAccuracy < 25 else { return }
+
+        locationBuffer.append(location)
+        if locationBuffer.count > smoothingWindow { locationBuffer.removeFirst() }
+
+        let n = Double(locationBuffer.count)
+        let avgLat = locationBuffer.map(\.coordinate.latitude).reduce(0, +)  / n
+        let avgLon = locationBuffer.map(\.coordinate.longitude).reduce(0, +) / n
+        let smoothed = CLLocation(latitude: avgLat, longitude: avgLon)
+
+        lastLocation = smoothed
+        subject.send(smoothed)
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

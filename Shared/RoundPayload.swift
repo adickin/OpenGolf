@@ -2,13 +2,13 @@ import Foundation
 
 /// Sent from iPhone → Watch when a round starts.
 /// Contains everything the Watch needs to operate independently.
-struct RoundPayload: Codable {
+struct RoundPayload: Codable, Equatable {
     let roundId: UUID
     let courseName: String
     let holes: [HolePayload]
 }
 
-struct HolePayload: Codable {
+struct HolePayload: Codable, Equatable {
     let ref: Int
     let par: Int?
     let handicap: Int?

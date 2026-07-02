@@ -88,24 +88,19 @@ struct ActiveRoundView: View {
         }
         .onAppear {
             resetPendingScore()
-            phoneSession.onScoreReceived = { [weak session] holeRef, strokes, putts in
-                guard let session else { return }
-                Task { @MainActor in
-                    saveWatchScore(holeRef: holeRef, strokes: strokes, putts: putts, session: session)
-                }
-            }
-            // Watch changed hole → update iOS session
+            // Persistence of watch scores/finish happens in PhoneSessionManager
+            // against the shared context, so the badge below updates reactively.
+            // These hooks are live-UI only — sync the on-screen hole + finish state.
             phoneSession.onHoleChanged = { [weak session] holeRef in
                 session?.setCurrentHoleByRef(holeRef)
             }
-            // Watch finished round → finish on iOS too
+            // Watch finished round → flip the on-screen session to its summary.
             phoneSession.onRoundFinished = { [weak session] in
                 guard let session else { return }
                 Task { @MainActor in session.finishRound() }
             }
         }
         .onDisappear {
-            phoneSession.onScoreReceived = nil
             phoneSession.onHoleChanged = nil
             phoneSession.onRoundFinished = nil
         }
@@ -471,18 +466,4 @@ struct ActiveRoundView: View {
         try? context.save()
     }
 
-    private func saveWatchScore(holeRef: Int, strokes: Int, putts: Int?, session: RoundSession) {
-        guard let round = session.round,
-              let hole  = session.round?.course?.sortedHoles.first(where: { $0.ref == holeRef })
-        else { return }
-        if let existing = round.score(for: hole) {
-            existing.strokes = strokes
-            existing.putts   = putts
-        } else {
-            let score = HoleScore(hole: hole, round: round, strokes: strokes, putts: putts)
-            context.insert(score)
-            round.scores.append(score)
-        }
-        try? context.save()
-    }
 }

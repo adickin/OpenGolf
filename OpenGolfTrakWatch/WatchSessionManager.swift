@@ -1,6 +1,7 @@
 import Foundation
 import WatchConnectivity
 import CoreLocation
+import UserNotifications
 
 /// Manages the WatchConnectivity session on the Watch side.
 ///
@@ -32,6 +33,7 @@ final class WatchSessionManager: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        UNUserNotificationCenter.current().delegate = self
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
@@ -46,9 +48,10 @@ final class WatchSessionManager: NSObject, ObservableObject {
             "strokes": strokes,
         ]
         if let putts { message["putts"] = putts }
+        if let roundId = receivedPayload?.roundId { message["roundId"] = roundId.uuidString }
 
         if WCSession.default.isReachable {
-            WCSession.default.sendMessage(message, replyHandler: nil) { error in
+            WCSession.default.sendMessage(message, replyHandler: nil) { @Sendable error in
                 print("[WatchSessionManager] sendScore error: \(error)")
             }
         } else {
@@ -59,12 +62,14 @@ final class WatchSessionManager: NSObject, ObservableObject {
     // MARK: - Send round finish to iPhone
 
     func sendRoundFinish() {
-        let message: [String: Any] = ["type": "roundFinish"]
+        var message: [String: Any] = ["type": "roundFinish"]
+        if let roundId = receivedPayload?.roundId { message["roundId"] = roundId.uuidString }
         if WCSession.default.isReachable {
-            WCSession.default.sendMessage(message, replyHandler: nil) { _ in }
+            WCSession.default.sendMessage(message, replyHandler: nil) { @Sendable _ in }
+        } else {
+            // Queue for delivery when connection restores
+            WCSession.default.transferUserInfo(message)
         }
-        // Always queue via transferUserInfo — delivers when connection restores
-        WCSession.default.transferUserInfo(message)
     }
 
     // MARK: - Send hole change to iPhone
@@ -73,9 +78,26 @@ final class WatchSessionManager: NSObject, ObservableObject {
         currentHoleRef = holeRef  // optimistic local update
         let message: [String: Any] = ["type": "holeChange", "holeRef": holeRef]
         if WCSession.default.isReachable {
-            WCSession.default.sendMessage(message, replyHandler: nil) { error in
+            WCSession.default.sendMessage(message, replyHandler: nil) { @Sendable error in
                 print("[WatchSessionManager] sendHoleChange error: \(error)")
             }
+        }
+    }
+
+    // MARK: - Round start notification
+
+    private func notifyRoundStarted(courseName: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Round Started"
+        content.body = "\(courseName) — tap to open"
+        content.sound = .default
+        // Small delay so the notification clears before the app could open
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        let request = UNNotificationRequest(identifier: "roundStart", content: content, trigger: trigger)
+        // Cancel any pending duplicate before scheduling
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["roundStart"])
+        UNUserNotificationCenter.current().add(request) { @Sendable error in
+            if let error { print("[WatchSessionManager] notification error: \(error)") }
         }
     }
 }
@@ -106,6 +128,7 @@ extension WatchSessionManager: WCSessionDelegate {
             Task { @MainActor in
                 self.receivedPayload = payload
                 self.currentHoleRef = payload.holes.first?.ref
+                self.notifyRoundStarted(courseName: payload.courseName)
             }
 
         case "holeChange":
@@ -141,6 +164,21 @@ extension WatchSessionManager: WCSessionDelegate {
         Task { @MainActor in
             self.receivedPayload = payload
             self.currentHoleRef = payload.holes.first?.ref
+            self.notifyRoundStarted(courseName: payload.courseName)
         }
+    }
+}
+
+// MARK: - UNUserNotificationCenterDelegate
+
+extension WatchSessionManager: UNUserNotificationCenterDelegate {
+    /// Suppress the banner if the Watch app is already in the foreground —
+    /// the user can already see the round, so the notification adds no value.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([])
     }
 }

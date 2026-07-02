@@ -38,11 +38,14 @@ final class LocationService: NSObject {
 
     // MARK: - Init
 
+    private let smoothingWindow = 5
+    private var locationBuffer: [CLLocation] = []
+
     override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = 5  // update every 5 metres
+        manager.distanceFilter = 2  // 2 m gate; GPS noise fires this regularly anyway
     }
 
     // MARK: - Public
@@ -98,7 +101,17 @@ extension LocationService: @preconcurrency CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last else { return }
-        _ = continuation?.yield(location)
+        guard location.horizontalAccuracy > 0, location.horizontalAccuracy < 25 else { return }
+
+        locationBuffer.append(location)
+        if locationBuffer.count > smoothingWindow { locationBuffer.removeFirst() }
+
+        let n = Double(locationBuffer.count)
+        let avgLat = locationBuffer.map(\.coordinate.latitude).reduce(0, +)  / n
+        let avgLon = locationBuffer.map(\.coordinate.longitude).reduce(0, +) / n
+        let smoothed = CLLocation(latitude: avgLat, longitude: avgLon)
+
+        _ = continuation?.yield(smoothed)
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
