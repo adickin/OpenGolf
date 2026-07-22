@@ -43,7 +43,7 @@ Course data comes from the [Overpass API](https://wiki.openstreetmap.org/wiki/Ov
 
 **© OpenStreetMap contributors** — data is available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
 
-If you notice missing or incorrect course data, you can [edit it on OpenStreetMap](https://www.openstreetmap.org/) directly — your improvements will appear in the app automatically.
+If you notice missing or incorrect course data, you can [edit it on OpenStreetMap](https://www.openstreetmap.org/) directly — your improvements will appear in the app automatically. For golf-specific editing (tees, greens, fairways, hole layouts), [Fairway Mapper](https://www.fairwaymapper.com/) provides a purpose-built editor on top of the same OSM data.
 
 ## Architecture
 
