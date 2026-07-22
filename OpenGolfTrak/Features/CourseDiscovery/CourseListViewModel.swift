@@ -46,6 +46,7 @@ final class CourseListViewModel {
     private let repository: CourseRepository
     private let locationService: LocationService
     private var locationTask: Task<Void, Never>?
+    private var preloadTask: Task<Void, Never>?
     private var lastBackgroundRefresh: Date?
 
     /// Minimum time between silent background refreshes.
@@ -88,6 +89,7 @@ final class CourseListViewModel {
         Task {
             if let updated = try? await repository.nearbyCourses(near: location, forceRefresh: false) {
                 courses = updated
+                preloadHoleData()
             }
         }
     }
@@ -127,10 +129,31 @@ final class CourseListViewModel {
         do {
             courses = try await repository.nearbyCourses(near: location, forceRefresh: forceRefresh)
             loadState = .loaded
+            preloadHoleData()
         } catch let error as OverpassError {
             loadState = .error(error.localizedDescription)
         } catch {
             loadState = .error(error.localizedDescription)
+        }
+    }
+
+    /// Fetches full hole/feature detail for every listed course that isn't already
+    /// loaded (or has gone stale), one course at a time at low priority. This is what
+    /// makes the "No hole data" / "Incomplete holes" badges in CourseRowView accurate
+    /// from the first launch, rather than only once the user opens each course.
+    /// Sequential + low-priority so it never competes with the main thread for UI work —
+    /// each course's network fetch yields at its `await`, and SwiftData relationship
+    /// updates on the (already-loaded) GolfCourse instances refresh their rows in place.
+    private func preloadHoleData() {
+        preloadTask?.cancel()
+        let toLoad = courses.filter { !$0.isFullyLoaded || $0.isCacheStale }
+        guard !toLoad.isEmpty else { return }
+
+        preloadTask = Task(priority: .utility) { [repository] in
+            for course in toLoad {
+                guard !Task.isCancelled else { return }
+                try? await repository.loadCourseDetail(course)
+            }
         }
     }
 

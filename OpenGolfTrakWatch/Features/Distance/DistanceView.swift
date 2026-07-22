@@ -24,6 +24,7 @@ struct DistanceView: View {
     @State private var shotTarget: CLLocationCoordinate2D?
     @State private var mapPosition: MapCameraPosition = .automatic
     @State private var roundComplete = false
+    @State private var showClubDetail = false
 
     // Near-green threshold in yards
     private let nearGreenThreshold: Double = 80
@@ -44,6 +45,11 @@ struct DistanceView: View {
         return d <= nearGreenThreshold
     }
 
+    private var clubRecommendation: ClubBag.Recommendation? {
+        guard let d = distanceToGreenYards else { return nil }
+        return ClubBag.recommend(forYards: d)
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -60,6 +66,11 @@ struct DistanceView: View {
                     ScoreEntryView(holeRef: hole.ref, par: hole.par) { strokes, putts in
                         confirmScore(strokes: strokes, putts: putts)
                     }
+                }
+            }
+            .sheet(isPresented: $showClubDetail) {
+                if let rec = clubRecommendation {
+                    ClubDetailView(recommendation: rec)
                 }
             }
         }
@@ -133,13 +144,17 @@ struct DistanceView: View {
         MapReader { proxy in
             holeMapView
                 .ignoresSafeArea()
-                // SpatialTapGesture on the Map itself — value.location IS in the map's
-                // local coordinate space, so proxy.convert gives the correct coordinate.
+                // Named coordinate space applied directly to the Map (inside holeMapView)
+                // ties the gesture's coordinates unambiguously to the Map's own frame,
+                // regardless of NavigationStack / ignoresSafeArea wrapping around it.
+                // Using .local here previously caused taps to register above the finger
+                // because .local was resolved against the outer ignoresSafeArea frame,
+                // not the Map's actual render bounds.
                 // .gesture() (not highPriority) lets overlay buttons still win.
                 .gesture(
-                    SpatialTapGesture()
+                    SpatialTapGesture(coordinateSpace: .named("farMap"))
                         .onEnded { value in
-                            if let coord = proxy.convert(value.location, from: .local) {
+                            if let coord = proxy.convert(value.location, from: .named("farMap")) {
                                 shotTarget = coord
                             }
                         }
@@ -184,6 +199,18 @@ struct DistanceView: View {
                 Text("\(Int(d.rounded())) yds")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.yellow)
+            }
+            if let rec = clubRecommendation {
+                Button { showClubDetail = true } label: {
+                    Text(rec.club.name)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.yellow, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 1)
             }
         }
         .shadow(color: .black.opacity(0.9), radius: 3, x: 0, y: 1)
@@ -288,11 +315,12 @@ struct DistanceView: View {
                 UserAnnotation()
             }
             .mapStyle(.hybrid(elevation: .flat))
+            .coordinateSpace(.named("nearMap"))
             .ignoresSafeArea()
             .gesture(
-                SpatialTapGesture()
+                SpatialTapGesture(coordinateSpace: .named("nearMap"))
                     .onEnded { value in
-                        if let coord = proxy.convert(value.location, from: .local) {
+                        if let coord = proxy.convert(value.location, from: .named("nearMap")) {
                             shotTarget = coord
                         }
                     }
@@ -388,6 +416,7 @@ struct DistanceView: View {
             UserAnnotation()
         }
         .mapStyle(.hybrid(elevation: .flat))
+        .coordinateSpace(.named("farMap"))
         // No .mapControls {} — letting watchOS default controls stay active
         // so the Digital Crown can zoom the map.
     }

@@ -68,6 +68,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.opengolftrak.app
         SWIFT_STRICT_CONCURRENCY: complete
         CODE_SIGN_ENTITLEMENTS: OpenGolfTrak/OpenGolfTrak.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - target: OpenGolfTrakWatch
         embed: true
@@ -102,6 +103,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.opengolftrak.app.watchkitapp
         SWIFT_STRICT_CONCURRENCY: complete
         CODE_SIGN_ENTITLEMENTS: OpenGolfTrakWatch/OpenGolfTrakWatch.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
   # ── Unit Tests ─────────────────────────────────────────────
   OpenGolfTrakTests:

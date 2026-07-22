@@ -9,6 +9,7 @@ struct ActiveRoundView: View {
 
     @State private var showFinishConfirmation = false
     @State private var showScorecard = false
+    @State private var showClubDetail = false
     @State private var debugGPSMode = false   // only wired to UI in DEBUG builds
     @State private var useYards = true
     /// Stroke count from the inline picker — defaults to par, pre-filled from saved score.
@@ -16,6 +17,10 @@ struct ActiveRoundView: View {
     /// Putt count — nil means the user hasn't opted to track putts for this hole.
     @State private var pendingPutts: Int? = nil
     @State private var showPuttsPicker = false
+
+    private var clubRecommendation: ClubBag.Recommendation? {
+        session.distanceToGreenYards.flatMap(ClubBag.recommend(forYards:))
+    }
 
     var body: some View {
         ZStack {
@@ -61,6 +66,13 @@ struct ActiveRoundView: View {
                     }
                 }
                 .presentationDetents([.large])
+            }
+        }
+        // Club recommendation detail sheet
+        .sheet(isPresented: $showClubDetail) {
+            if let rec = clubRecommendation {
+                ClubDetailView(recommendation: rec)
+                    .presentationDetents([.height(260)])
             }
         }
         .confirmationDialog(
@@ -116,13 +128,28 @@ struct ActiveRoundView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Button { showScorecard = true } label: {
-                Image(systemName: "list.number")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 36, height: 36)
-                    .background(.ultraThinMaterial, in: Circle())
+            VStack(spacing: 6) {
+                Button { showScorecard = true } label: {
+                    Image(systemName: "list.number")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 36, height: 36)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .tint(.primary)
+
+                if let rec = clubRecommendation {
+                    Button { showClubDetail = true } label: {
+                        Text(rec.club.name)
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .tint(.primary)
+                }
             }
-            .tint(.primary)
 
             Spacer()
 
